@@ -15,15 +15,22 @@ except ImportError:
     PLUGINS_AVAILABLE = False
     plugin_manager = None
 
+try:
+    from .utils.errors import JSXSyntaxError as NextPyJSXSyntaxError, raise_jsx_error
+    JSX_ERROR_AVAILABLE = True
+except ImportError:
+    JSX_ERROR_AVAILABLE = False
+
 
 class JSXSyntaxError(Exception):
     """Custom exception for JSX syntax errors"""
     
-    def __init__(self, message: str, line_number: int = None, column: int = None, file_path: str = None):
+    def __init__(self, message: str, line_number: int = None, column: int = None, file_path: str = None, suggestion: str = None):
         self.message = message
         self.line_number = line_number
         self.column = column
         self.file_path = file_path
+        self.suggestion = suggestion
         
         # Build detailed error message
         error_parts = ["JSX Syntax Error"]
@@ -35,6 +42,10 @@ class JSXSyntaxError(Exception):
                 error_parts.append(f"column {column}")
         
         error_parts.append(f": {message}")
+        
+        if suggestion:
+            error_parts.append(f"\n💡 Suggestion: {suggestion}")
+        
         super().__init__(" ".join(error_parts))
 
 
@@ -489,10 +500,12 @@ class JSXPreprocessor:
                     content = content[:start] + new_return + content[end:]
                 except Exception as e:
                     line_num = self._get_line_number(content, start)
+                    suggestion = self._get_jsx_error_suggestion(str(e))
                     raise JSXSyntaxError(
                         f"Error processing JSX block: {str(e)}",
                         line_number=line_num,
-                        file_path=file_path
+                        file_path=file_path,
+                        suggestion=suggestion
                     )
             
             return content
@@ -649,6 +662,27 @@ class JSXPreprocessor:
         """Get line number for a given position in content"""
         lines_before = content[:position].count('\n')
         return lines_before + 1
+    
+    def _get_jsx_error_suggestion(self, error_message: str) -> str:
+        """Get helpful suggestions for common JSX errors"""
+        error_lower = error_message.lower()
+        
+        if "unclosed" in error_lower or "closing tag" in error_lower:
+            return "Check that all JSX tags are properly closed with matching closing tags"
+        elif "malformed" in error_lower:
+            return "Check your JSX syntax - ensure tags are properly nested and attributes are quoted"
+        elif "invalid character" in error_lower:
+            return "Check for special characters or emojis - use HTML entities like &#10024; instead"
+        elif "unexpected token" in error_lower:
+            return "Check for missing brackets, quotes, or invalid JavaScript expressions"
+        elif "unterminated" in error_lower:
+            return "Check for unclosed strings or brackets in your JSX"
+        elif "import" in error_lower or "module" in error_lower:
+            return "Check that all required imports are present at the top of the file"
+        elif "name" in error_lower and "defined" in error_lower:
+            return "Check that all variables and functions are defined before use"
+        
+        return "Check your JSX syntax for missing brackets, quotes, or invalid expressions"
 
 
 # Global preprocessor instance
@@ -667,9 +701,11 @@ def preprocess_content(content: str, file_path: str = None) -> str:
     except JSXSyntaxError:
         raise
     except Exception as e:
+        suggestion = preprocessor._get_jsx_error_suggestion(str(e))
         raise JSXSyntaxError(
             f"JSX preprocessing failed: {str(e)}",
-            file_path=file_path
+            file_path=file_path,
+            suggestion=suggestion
         )
 
 

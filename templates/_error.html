@@ -4,10 +4,10 @@
 
 {% block extra_head %}
 <style>
-    /* Next.js-inspired error page styles */
-    .error-container {
+    .error-page {
         min-height: 100vh;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: #000;
+        color: #fff;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
         display: flex;
         align-items: center;
@@ -15,221 +15,109 @@
         padding: 20px;
     }
     
-    .error-content {
-        background: rgba(255, 255, 255, 0.95);
-        backdrop-filter: blur(20px);
-        border-radius: 16px;
-        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-        max-width: 800px;
-        width: 100%;
-        padding: 40px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        animation: slideUp 0.5s ease-out;
-    }
-    
-    @keyframes slideUp {
-        from {
-            opacity: 0;
-            transform: translateY(30px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
-    
-    .error-header {
+    .error-container {
         text-align: center;
-        margin-bottom: 40px;
+        max-width: 400px;
     }
     
-    .error-icon {
-        width: 80px;
-        height: 80px;
-        background: linear-gradient(135deg, #ff6b6b, #ff4444);
-        border-radius: 50%;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 40px;
-        margin-bottom: 20px;
-        box-shadow: 0 10px 20px rgba(255, 68, 68, 0.3);
-        animation: pulse 2s infinite;
-    }
-    
-    @keyframes pulse {
-        0%, 100% { transform: scale(1); }
-        50% { transform: scale(1.05); }
+    .error-code {
+        font-size: 4rem;
+        font-weight: 300;
+        color: #666;
+        margin-bottom: 16px;
+        letter-spacing: -0.02em;
     }
     
     .error-title {
-        font-size: 2.5rem;
-        font-weight: 700;
-        color: #1a202c;
-        margin-bottom: 10px;
-        background: linear-gradient(135deg, #667eea, #764ba2);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        background-clip: text;
-    }
-    
-    .error-subtitle {
-        font-size: 1.1rem;
-        color: #4a5568;
-        margin-bottom: 30px;
-    }
-    
-    .error-section {
-        background: #f8fafc;
-        border-radius: 12px;
-        padding: 24px;
-        margin-bottom: 20px;
-        border-left: 4px solid #667eea;
-        transition: all 0.3s ease;
-    }
-    
-    .error-section:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
-    }
-    
-    .error-section-title {
-        font-size: 1.2rem;
-        font-weight: 600;
-        color: #2d3748;
-        margin-bottom: 16px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
+        font-size: 1.5rem;
+        font-weight: 400;
+        margin-bottom: 12px;
+        color: #fff;
     }
     
     .error-message {
-        background: #fff5f5;
-        border: 1px solid #fed7d7;
-        border-radius: 8px;
-        padding: 16px;
-        font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
-        font-size: 0.95rem;
-        color: #c53030;
+        font-size: 1rem;
+        color: #888;
+        margin-bottom: 32px;
         line-height: 1.5;
-        word-break: break-word;
     }
     
     .error-details {
-        display: grid;
-        gap: 12px;
+        background: #111;
+        border: 1px solid #222;
+        border-radius: 6px;
+        padding: 16px;
+        margin-bottom: 32px;
+        text-align: left;
     }
     
-    .error-detail-item {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 12px;
-        background: white;
-        border-radius: 8px;
-        border: 1px solid #e2e8f0;
-    }
-    
-    .error-detail-label {
-        font-weight: 600;
-        color: #4a5568;
+    .error-details-title {
         font-size: 0.9rem;
+        font-weight: 500;
+        color: #666;
+        margin-bottom: 8px;
     }
     
-    .error-detail-value {
-        font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
-        color: #2d3748;
-        font-size: 0.9rem;
-        background: #f7fafc;
-        padding: 4px 8px;
-        border-radius: 4px;
-    }
-    
-    .stack-trace {
-        background: #1a202c;
-        border-radius: 8px;
-        padding: 20px;
-        color: #e2e8f0;
+    .error-details-content {
         font-family: 'SF Mono', 'Monaco', 'Inconsolata', monospace;
         font-size: 0.85rem;
-        line-height: 1.6;
-        overflow-x: auto;
-        max-height: 300px;
-        overflow-y: auto;
-        border: 1px solid #2d3748;
+        color: #888;
+        line-height: 1.4;
+        white-space: pre-wrap;
+        word-break: break-word;
     }
     
-    .stack-trace::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-    }
-    
-    .stack-trace::-webkit-scrollbar-track {
-        background: #2d3748;
-        border-radius: 4px;
-    }
-    
-    .stack-trace::-webkit-scrollbar-thumb {
-        background: #4a5568;
-        border-radius: 4px;
-    }
-    
-    .action-buttons {
+    .error-actions {
         display: flex;
         gap: 12px;
         justify-content: center;
-        margin-top: 30px;
         flex-wrap: wrap;
     }
     
     .btn {
-        padding: 12px 24px;
-        border-radius: 8px;
-        font-weight: 600;
+        padding: 10px 20px;
+        border-radius: 6px;
+        font-size: 0.9rem;
+        font-weight: 500;
         text-decoration: none;
-        border: none;
+        border: 1px solid #333;
+        background: transparent;
+        color: #fff;
         cursor: pointer;
-        transition: all 0.3s ease;
-        font-size: 0.95rem;
+        transition: all 0.2s ease;
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
+    }
+    
+    .btn:hover {
+        background: #111;
+        border-color: #444;
     }
     
     .btn-primary {
-        background: linear-gradient(135deg, #667eea, #764ba2);
-        color: white;
-        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        background: #fff;
+        color: #000;
+        border-color: #fff;
     }
     
     .btn-primary:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 8px 25px rgba(102, 126, 234, 0.5);
-    }
-    
-    .btn-secondary {
-        background: #f8fafc;
-        color: #4a5568;
-        border: 1px solid #e2e8f0;
-    }
-    
-    .btn-secondary:hover {
-        background: #e2e8f0;
-        transform: translateY(-1px);
+        background: #f0f0f0;
+        border-color: #f0f0f0;
     }
     
     @media (max-width: 768px) {
-        .error-content {
-            padding: 24px;
-            margin: 10px;
+        .error-code {
+            font-size: 3rem;
         }
         
         .error-title {
-            font-size: 2rem;
+            font-size: 1.25rem;
         }
         
-        .action-buttons {
+        .error-actions {
             flex-direction: column;
+            align-items: center;
         }
         
         .btn {
@@ -241,87 +129,26 @@
 {% endblock %}
 
 {% block content %}
-<div class="error-container">
-    <div class="error-content">
-        <!-- Error Header -->
-        <div class="error-header">
-            <div class="error-icon">⚠️</div>
-            <h1 class="error-title">{{ error_type | default('Error') }}</h1>
-            <p class="error-subtitle">Something went wrong while processing your request</p>
-        </div>
-
-        <!-- Error Message -->
-        <div class="error-section">
-            <div class="error-section-title">
-                <span>🔍</span>
-                <span>What Happened</span>
-            </div>
-            <div class="error-message">
-                {{ error_message | default('An unexpected error occurred while processing your request') }}
-            </div>
-        </div>
-
-        <!-- Error Details -->
-        <div class="error-section">
-            <div class="error-section-title">
-                <span>📍</span>
-                <span>Error Details</span>
-            </div>
-            <div class="error-details">
-                <div class="error-detail-item">
-                    <span class="error-detail-label">Error Type:</span>
-                    <span class="error-detail-value">{{ error_type | default('Unknown') }}</span>
-                </div>
-                <div class="error-detail-item">
-                    <span class="error-detail-label">When:</span>
-                    <span class="error-detail-value">{{ error_timestamp | default('Just now') }}</span>
-                </div>
-                <div class="error-detail-item">
-                    <span class="error-detail-label">Request Path:</span>
-                    <span class="error-detail-value">{{ error_path | default('Unknown') }}</span>
-                </div>
-                {% if error_file %}
-                <div class="error-detail-item">
-                    <span class="error-detail-label">File:</span>
-                    <span class="error-detail-value">{{ error_file }}</span>
-                </div>
-                {% endif %}
-                {% if error_line %}
-                <div class="error-detail-item">
-                    <span class="error-detail-label">Line:</span>
-                    <span class="error-detail-value">{{ error_line }}</span>
-                </div>
-                {% endif %}
-            </div>
-        </div>
-
-        <!-- Stack Trace -->
-        {% if stack_trace %}
-        <div class="error-section">
-            <div class="error-section-title">
-                <span>📋</span>
-                <span>Stack Trace</span>
-            </div>
-            <div class="stack-trace">
-                {{ stack_trace | safe }}
+<div class="error-page">
+    <div class="error-container">
+        <div class="error-code">{{ error_code | default('Error') }}</div>
+        <h1 class="error-title">{{ error_title | default('Something went wrong') }}</h1>
+        <p class="error-message">
+            {{ error_message | default('An unexpected error occurred while processing your request') }}
+        </p>
+        
+        {% if error_details %}
+        <div class="error-details">
+            <div class="error-details-title">Error details</div>
+            <div class="error-details-content">
+                {{ error_details }}
             </div>
         </div>
         {% endif %}
-
-        <!-- Action Buttons -->
-        <div class="action-buttons">
-            <button onclick="window.history.back()" class="btn btn-secondary">
-                <span>←</span>
-                <span>Go Back</span>
-            </button>
-            <button onclick="window.location.reload()" class="btn btn-primary">
-                <span>🔄</span>
-                <span>Try Again</span>
-            </button>
-            <a href="/" class="btn btn-secondary">
-                <span>🏠</span>
-                <span>Home</span>
-            </a>
+        
+        <div class="error-actions">
+            <button onclick="window.location.reload()" class="btn btn-primary">Try again</button>
+            <a href="/" class="btn">Go home</a>
         </div>
     </div>
 </div>
