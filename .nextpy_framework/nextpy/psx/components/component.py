@@ -4,6 +4,7 @@
 """
 
 import os
+import sys
 import time
 import threading
 import asyncio
@@ -18,6 +19,10 @@ import hashlib
 from typing import Any, Dict, List, Optional, Callable, Union
 from dataclasses import dataclass, field
 from functools import wraps
+import threading
+
+# Thread-local storage for component context during JSX transformation
+_component_context_tls = threading.local()
 from ..vdom.vnode import VNode, create_element, render, update
 from ..core.parser import PSXElement, psx, render_psx
 
@@ -153,43 +158,54 @@ def component(func):
         
         component_state.props = props
         
-        # Execute the component function and capture local variables
-        # Use a more reliable method to capture locals
+        # Build context from component state BEFORE calling func()
+        # This ensures useState variables are available during JSX transformation
+        captured_locals = {}
+        context = props.copy() if props else {}
         
-        # Backward-compatible invocation — three calling conventions are supported:
-        #
-        #   **kwargs style  def Component(**props):         → func(**props)
-        #   Props-dict style def Component(props=None):     → func(props)
-        #   Named-param style def Component(title, count):  → func(**filtered)
-        #
-        # This preserves the dominant `props=None` convention used throughout
-        # the codebase while also supporting the newer explicit-param style.
-        if _has_var_keyword:
-            result = func(**props)
-        elif 'props' in _accepted_params:
-            # Old-style: pass the entire props dict under the 'props' parameter
-            result = func(props)
-        else:
-            call_props = {k: v for k, v in props.items() if k in _accepted_params}
-            result = func(**call_props)
+        # Extract useState variable names and add to context before calling func()
+        state_var_names = []
+        for i, hook_data in enumerate(component_state.hooks):
+            if 'value' in hook_data:
+                # Try to extract variable name from the hook
+                var_name = None
+                if 'var_name' in hook_data:
+                    var_name = hook_data['var_name']
+                state_var_names.append(var_name or f"_state_{i}")
+                # Add with generic name
+                context[f"_state_{i}"] = hook_data['value']
+                # Add with actual name if available
+                if var_name:
+                    context[var_name] = hook_data['value']
+        
+        def trace_func(frame, event, arg):
+            if event == 'return' and frame.f_code.co_name == func.__name__:
+                captured_locals.update(frame.f_locals)
+            return trace_func
+        
+        old_trace = sys.gettrace()
+        sys.settrace(trace_func)
+        try:
+            # Set thread-local context so psx() can access it during JSX transformation
+            _component_context_tls.context = context
+            
+            if _has_var_keyword:
+                result = func(**props)
+            elif 'props' in _accepted_params:
+                # Old-style: pass the entire props dict under the 'props' parameter
+                result = func(props)
+            else:
+                call_props = {k: v for k, v in props.items() if k in _accepted_params}
+                result = func(**call_props)
+        finally:
+            sys.settrace(old_trace)
+            _component_context_tls.context = None
 
         # Create a modified globals dict that includes our function
         original_globals = func.__globals__.copy()
         
-        # Get the most recent frame from the call stack that belongs to our component function
-        frame = None
-        current_frame = inspect.currentframe()
-        
-        # Walk up the call stack to find the component function frame
-        while current_frame:
-            if current_frame.f_code is func.__code__:
-                frame = current_frame
-                break
-            current_frame = current_frame.f_back
-        
-        component_locals = {}
-        if frame:
-            component_locals = frame.f_locals.copy()
+        # Use captured locals from trace
+        component_locals = captured_locals
         
         # Create context with props and local variables (excluding internal ones)
         # IMPORTANT: Don't reset context - props already contains the full context

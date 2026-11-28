@@ -57,10 +57,10 @@ SELF_CLOSING_TAGS: frozenset = frozenset({
 })
 
 #: Default wall-clock budget for a single parse call (seconds).
-PARSE_TIMEOUT: float = 5.0
+PARSE_TIMEOUT: float = 30.0
 
 #: Hard iteration cap per parse to guard against pathological inputs.
-MAX_ITERATIONS: int = 10_000
+MAX_ITERATIONS: int = 100_000
 
 #: Keywords that indicate inline JavaScript rather than Python expressions
 _JS_KEYWORDS = (
@@ -629,7 +629,9 @@ class PSXParser:
             # {expr} values above are code, not HTML, and are left untouched
             # (a quoted "{...}" string is still an HTML value, e.g. the JSON
             # payload of data-psx-motion).
-            if not is_expr_value:
+            # Skip unescaping for data-if-* attributes which contain escaped
+            # HTML for client-side conditional rendering.
+            if not is_expr_value and not key.startswith('data-if-'):
                 value = _html.unescape(value)
 
             # ── Categorise ──────────────────────────────────────────────
@@ -731,14 +733,27 @@ def _get_parser() -> PSXParser:
 def psx(psx_str: str, context: Dict[str, Any] = None) -> PSXElement:
     import inspect
 
+    # Check for thread-local context set by @component decorator
+    try:
+        from ..components.component import _component_context_tls
+        if hasattr(_component_context_tls, 'context') and _component_context_tls.context is not None:
+            if context is None:
+                context = _component_context_tls.context
+            else:
+                # Merge: thread-local context fills gaps
+                merged = dict(_component_context_tls.context)
+                merged.update(context)
+                context = merged
+    except ImportError:
+        pass
+
+    # Only capture frame locals when no explicit context is provided
+    # When @component provides context, it already captured locals via trace
     if context is None:
         captured: Dict[str, Any] = {}
         try:
             frame = inspect.currentframe().f_back
             if frame:
-                # Merge module globals first so imported components/helpers
-                # resolve inside JSX; locals override globals on collision.
-                # Callables are kept — <MyComponent /> resolution needs them.
                 captured = {
                     k: v
                     for k, v in frame.f_globals.items()
@@ -759,7 +774,8 @@ def psx(psx_str: str, context: Dict[str, Any] = None) -> PSXElement:
             pass
         merged: Dict[str, Any] = captured
     else:
-        merged = dict(context)
+        # Use the provided context as-is (already has everything from @component)
+        merged = context
 
     ast_node = _get_parser().parse_psx(psx_str, merged)
 

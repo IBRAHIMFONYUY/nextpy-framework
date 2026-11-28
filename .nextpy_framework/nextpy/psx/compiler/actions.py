@@ -118,12 +118,14 @@ class ActionCompiler:
         self.current_scope = {}
         self.handler_context = {}
     
-    def compile_handler(self, handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None) -> List[Action]:
+    def compile_handler(self, handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None, clipboard_map: Dict[str, str] = None) -> List[Action]:
         """Compile handler code to structured actions"""
         import ast
         
         # FIX: Store state setter map for this compilation
         self.state_setter_map = state_setter_map or {}
+        # Map of use_clipboard copy-fn names -> copied state key
+        self.clipboard_map = clipboard_map or {}
         if _DEBUG: print(f"DEBUG compile_handler: state_setter_map = {self.state_setter_map}")
         
         try:
@@ -450,6 +452,24 @@ class ActionCompiler:
         elif isinstance(node.func, ast.Name):
             # This is a simple function call
             func_name = node.func.id
+
+            # use_clipboard hook: `copy(text)` calls are rewritten to the
+            # __use_clipboard_copy__ builtin, which also flips the hook's
+            # `copied` state and schedules its reset.
+            if func_name in getattr(self, 'clipboard_map', {}):
+                return Action(
+                    type=ActionType.CALL_FUNCTION,
+                    data={
+                        "function": "__use_clipboard_copy__",
+                        "args": args,
+                        "kwargs": {
+                            "state_key": Action(
+                                type=ActionType.CONSTANT,
+                                data={"value": self.clipboard_map[func_name]},
+                            ),
+                        },
+                    }
+                )
 
             # Special handling for common functions
             # FIX: Use state_setter_map to identify state setters regardless of naming
@@ -1062,7 +1082,7 @@ class ActionCompiler:
 action_compiler = ActionCompiler()
 
 
-def compile_handler_to_actions(handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None) -> List[Dict[str, Any]]:
+def compile_handler_to_actions(handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None, clipboard_map: Dict[str, str] = None) -> List[Dict[str, Any]]:
     """Compile handler code to structured actions (main entry point)"""
-    actions = action_compiler.compile_handler(handler_code, handler_name, state_setter_map)
+    actions = action_compiler.compile_handler(handler_code, handler_name, state_setter_map, clipboard_map)
     return [action.to_dict() for action in actions]

@@ -455,6 +455,48 @@
     window.nextpy.debounce = nextpyClient.debounce.bind(nextpyClient);
     window.nextpy.throttle = nextpyClient.throttle.bind(nextpyClient);
 
+    // Clipboard utilities
+    window.nextpy.clipboard = {
+        async write(text) {
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    // Fallback for non-HTTPS local dev
+                    const el = document.createElement('textarea');
+                    el.value = text;
+                    el.style.position = 'fixed';
+                    el.style.opacity = '0';
+                    document.body.appendChild(el);
+                    el.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(el);
+                }
+                return true;
+            } catch (error) {
+                console.error('[NextPy] Clipboard write failed:', error);
+                return false;
+            }
+        },
+
+        async read() {
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    return await navigator.clipboard.readText();
+                }
+                return null;
+            } catch (error) {
+                console.error('[NextPy] Clipboard read failed:', error);
+                return null;
+            }
+        }
+    };
+
+    // Handle clipboard.write action from Python
+    window.nextpy.handleClipboardWrite = async function(text) {
+        return await window.nextpy.clipboard.write(text);
+    };
+
     console.log('[NextPy] Enhanced client runtime initialized');
 
 })();

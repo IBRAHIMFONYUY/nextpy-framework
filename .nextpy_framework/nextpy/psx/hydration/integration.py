@@ -6,9 +6,32 @@ Works with the new engine architecture for proper component management
 import sys
 import inspect
 import ast
+import io
 import re
+import tokenize
 from typing import Dict, Any, Optional, Callable, List
 from .engine import get_hydration_engine, HydrationEngine
+
+
+def _strip_string_literals(source: str) -> str:
+    """Blank out string literal contents so regex-based hook detection does
+    not match ``useState(...)``/``use_clipboard(...)`` inside code samples
+    embedded in string literals (e.g. a ``counter_code`` demo string)."""
+    try:
+        lines = source.splitlines(keepends=True)
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type != tokenize.STRING:
+                continue
+            (srow, scol), (erow, ecol) = tok.start, tok.end
+            for row in range(srow, erow + 1):
+                line = lines[row - 1]
+                start = scol if row == srow else 0
+                end = ecol if row == erow else len(line)
+                if start < end:
+                    lines[row - 1] = line[:start] + ' ' * (end - start) + line[end:]
+        return ''.join(lines)
+    except Exception:
+        return source
 
 
 class ComponentHydrator:
@@ -28,37 +51,126 @@ class ComponentHydrator:
             "effects": self._extract_effects(component_func),
         }
     
-    def _extract_state(self, component_func: Callable) -> Dict[str, Any]:
-        """Extract state from useState calls using regex"""
+    def _get_source_safe(self, component_func: Callable) -> str:
+        """Get source code without tokenizing (handles JSX syntax)."""
         try:
-            # Try to get the original file path
-            file_path = None
-            if hasattr(component_func, '__module__') and component_func.__module__ in sys.modules:
-                module = sys.modules[component_func.__module__]
-                if hasattr(module, '__original_file__'):
-                    file_path = module.__original_file__
-            
-            if file_path:
-                # Read the original file
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    source = f.read()
-            else:
-                # Fallback to inspect.getsource
-                source = inspect.getsource(component_func)
-            
-            # Use regex to find useState patterns
-            # FIX: Support any setter name, not just setXxxx pattern
-            # Matches: [show, change] = useState(False) or [show, setShow] = useState(False)
-            pattern = r'\[(\w+),\s*(\w+)\]\s*=\s*useState\s*\(\s*([^)]*)\s*\)'
-            matches = re.findall(pattern, source)
-            
-            state = {}
-            for var_name, setter_name, initial_value in matches:
+            # Try inspect.getsource first (works for pure Python)
+            return inspect.getsource(component_func)
+        except Exception:
+            pass
+        # Fallback: read file directly using code object line numbers
+        try:
+            code = component_func.__code__
+            filename = code.co_filename
+            firstlineno = code.co_firstlineno
+            with open(filename, 'r', encoding='utf-8') as f:
+                lines = f.readlines()
+            # Find the end of the function (next def at same or lower indent)
+            start = firstlineno - 1
+            end = len(lines)
+            for i in range(start + 1, len(lines)):
+                line = lines[i]
+                if line.startswith('def ') or line.startswith('@') or line.startswith('class '):
+                    end = i
+                    break
+            return ''.join(lines[start:end])
+        except Exception:
+            return ''
+
+    def _extract_state(self, component_func: Callable) -> Dict[str, Any]:
+        """Extract state from useState calls using AST, with regex fallback for JSX syntax"""
+        source = self._get_source_safe(component_func)
+        if not source:
+            return {}
+
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            # JSX syntax isn't valid Python — fall back to regex
+            return self._extract_state_regex(component_func)
+
+        state = {}
+
+        # Find the component function node
+        func_node = None
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == component_func.__name__:
+                func_node = node
+                break
+        if func_node is None:
+            return state
+
+        # Walk the function body for useState/use_clipboard assignments
+        for stmt in ast.walk(func_node):
+            if not isinstance(stmt, ast.Assign):
+                continue
+            # [state, setter] = useState(...) or use_clipboard(...)
+            if len(stmt.targets) != 1:
+                continue
+            target = stmt.targets[0]
+            if not isinstance(target, (ast.Tuple, ast.List)) or len(target.elts) != 2:
+                continue
+            if not all(isinstance(e, ast.Name) for e in target.elts):
+                continue
+
+            value = stmt.value
+            if not isinstance(value, ast.Call):
+                continue
+            if not isinstance(value.func, ast.Name):
+                continue
+
+            hook_name = value.func.id
+            state_var = target.elts[0].id
+            setter_var = target.elts[1].id
+
+            if hook_name == 'useState':
+                # Extract initial value from useState(initial)
+                if not value.args:
+                    state[state_var] = None
+                    continue
+                init_node = value.args[0]
                 try:
-                    # Safely evaluate the initial value
-                    initial_value = initial_value.strip()
+                    # Use ast.literal_eval for safe evaluation
+                    init_source = ast.unparse(init_node)
+                    state[state_var] = ast.literal_eval(init_source)
+                except Exception:
+                    # Fallback: try to get a reasonable default
+                    if isinstance(init_node, ast.Constant):
+                        state[state_var] = init_node.value
+                    elif isinstance(init_node, ast.List):
+                        state[state_var] = []
+                    elif isinstance(init_node, ast.Dict):
+                        state[state_var] = {}
+                    else:
+                        state[state_var] = None
+            elif hook_name == 'use_clipboard':
+                # use_clipboard returns [copy_fn, copied] where copied is boolean
+                state[setter_var] = False
+
+        return state
+
+    def _extract_state_regex(self, component_func: Callable) -> Dict[str, Any]:
+        """Fallback regex-based state extraction for components with JSX syntax"""
+        try:
+            source = self._get_source_safe(component_func)
+            if not source:
+                return {}
+            # Strip string literals to avoid matching useState inside code samples
+            source = _strip_string_literals(source)
+
+            state = {}
+            # Match [state, setter] = useState(initial) or use_clipboard()
+            pattern = r'\[(\w+),\s*(\w+)\]\s*=\s*(useState|use_clipboard)\s*\(([^)]*)\)'
+            matches = re.findall(pattern, source)
+
+            for var_name, setter_name, hook_name, initial_value in matches:
+                if hook_name == 'use_clipboard':
+                    state[setter_name] = False
+                    continue
+
+                initial_value = initial_value.strip()
+                try:
                     if initial_value.startswith('"') or initial_value.startswith("'"):
-                        # String value
                         value = initial_value[1:-1]
                     elif initial_value == 'True':
                         value = True
@@ -69,21 +181,14 @@ class ComponentHydrator:
                     elif initial_value.isdigit():
                         value = int(initial_value)
                     else:
-                        # Try ast.literal_eval for more complex expressions
                         value = ast.literal_eval(initial_value)
                     state[var_name] = value
-                except Exception as e:
-                    # Provide sensible fallbacks based on type
-                    if '0' in initial_value or initial_value.isdigit():
-                        state[var_name] = 0
-                    elif 'light' in initial_value.lower() or 'dark' in initial_value.lower():
-                        state[var_name] = initial_value.strip().strip('"\'')
-                    else:
-                        state[var_name] = initial_value.strip()
-            
+                except Exception:
+                    state[var_name] = initial_value.strip().strip('"\'')
+
             return state
         except Exception as e:
-            print(f"Warning: Could not extract state: {e}")
+            print(f"Warning: Could not extract state via regex: {e}")
             return {}
     
     def _extract_handlers(self, component_func: Callable) -> Dict[str, str]:
@@ -100,21 +205,27 @@ class ComponentHydrator:
             
             for line in lines:
                 # Match handler functions at component level (4+ spaces)
-                match = re.match(r'^    def\s+((?:handle|on)_\w+)\s*\([^)]*\)\s*:', line)
+                match = re.match(r'^    def\s+((?:handle|on)_\w+)\s*\([^)]*\)\s*:(.*)', line)
                 if match:
                     handler_name = match.group(1)
+                    inline_body = match.group(2).strip()
                     # Extract function body
                     func_lines = []
-                    i = lines.index(line) + 1
-                    while i < len(lines):
-                        next_line = lines[i]
-                        # Stop if we hit another def or end of component
-                        if next_line.startswith('    def ') or (next_line and not next_line.startswith('        ')):
-                            break
-                        # Add if it's body (starts with 8 spaces)
-                        if next_line.startswith('        '):
-                            func_lines.append(next_line[8:])  # Remove 8 spaces
-                        i += 1
+                    if inline_body:
+                        # One-liner: body is on the same line
+                        func_lines.append(inline_body)
+                    else:
+                        # Multi-line: body is on following lines
+                        i = lines.index(line) + 1
+                        while i < len(lines):
+                            next_line = lines[i]
+                            # Stop if we hit another def or end of component
+                            if next_line.startswith('    def ') or (next_line and not next_line.startswith('        ')):
+                                break
+                            # Add if it's body (starts with 8 spaces)
+                            if next_line.startswith('        '):
+                                func_lines.append(next_line[8:])  # Remove 8 spaces
+                            i += 1
                     
                     # Store handler
                     body = '\n'.join(func_lines).strip()

@@ -49,6 +49,7 @@ from .components.component import (
     conditional, and_condition, or_condition, ternary, key_value,
 )
 from .utils.helpers import compile_psx, compile_psx_file, is_psx_file, PSXCompiler
+from .components.clipboard import copy_to_clipboard, use_clipboard
 
 # Load enhanced client runtime
 import os

@@ -34,6 +34,8 @@ class HandlerCompiler(ast.NodeVisitor):
         self.component_context: Optional[str] = None
         # FIX: Track useState assignments to map setters to state variables
         self.state_setter_map: Dict[str, str] = {}  # {setter_name: state_var_name}
+        # Track use_clipboard unpacking: {copy_fn_name: copied_state_name}
+        self.clipboard_map: Dict[str, str] = {}
     
     def extract_handlers(self, source: str) -> Dict[str, List[Dict[str, Any]]]:
         """Backwards-compatible handler extraction from a source string.
@@ -83,6 +85,7 @@ class HandlerCompiler(ast.NodeVisitor):
         self.handlers.clear()
         self.handler_assignments.clear()
         self.state_setter_map.clear()  # FIX: Clear state setter map
+        self.clipboard_map.clear()
         self.component_context = component_name
         
         try:
@@ -147,6 +150,14 @@ class HandlerCompiler(ast.NodeVisitor):
                             # Map the setter function name to the state variable name
                             self.state_setter_map[setter_func.id] = state_var.id
                             if _DEBUG: print(f"DEBUG: Tracked useState assignment: {setter_func.id} -> {state_var.id}")
+                elif func_name == 'use_clipboard':
+                    # Pattern: [copy_fn, copied_var] = use_clipboard(timeout)
+                    if len(targets) == 2:
+                        copy_fn = targets[0]
+                        copied_var = targets[1]
+                        if isinstance(copy_fn, ast.Name) and isinstance(copied_var, ast.Name):
+                            self.clipboard_map[copy_fn.id] = copied_var.id
+                            if _DEBUG: print(f"DEBUG: Tracked use_clipboard assignment: {copy_fn.id} -> {copied_var.id}")
             return
         
         if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
@@ -168,7 +179,7 @@ class HandlerCompiler(ast.NodeVisitor):
             lambda_code = ast.unparse(value)
             placeholder = _get_python_call_placeholder_from_lambda_code(lambda_code)
             # FIX: Pass state setter map to action compiler
-            actions = compile_handler_to_actions(lambda_code, target_name, self.state_setter_map)
+            actions = compile_handler_to_actions(lambda_code, target_name, self.state_setter_map, self.clipboard_map)
             if actions:
                 self.handlers[placeholder] = actions
     
@@ -200,7 +211,7 @@ class HandlerCompiler(ast.NodeVisitor):
                             placeholder = _get_python_call_placeholder_from_lambda_code(lambda_code)
                             
                             # FIX: Pass state setter map to action compiler
-                            actions = compile_handler_to_actions(lambda_code, handler_name, self.state_setter_map)
+                            actions = compile_handler_to_actions(lambda_code, handler_name, self.state_setter_map, self.clipboard_map)
                             if actions:
                                 self.handlers[placeholder] = actions
                             break
@@ -289,7 +300,13 @@ class HandlerCompiler(ast.NodeVisitor):
             for state_var, setter_func in usestate_matches:
                 state_setter_map[setter_func] = state_var
                 if _DEBUG: print(f"DEBUG: Tracked useState from regex: {setter_func} -> {state_var}")
-            
+
+            useclipboard_pattern = r'[\[\(](\w+)\s*,\s*(\w+)[\]\)]\s*=\s*use_clipboard\s*\('
+            clipboard_map = {}
+            for copy_fn, copied_var in re.findall(useclipboard_pattern, func_content):
+                clipboard_map[copy_fn] = copied_var
+                if _DEBUG: print(f"DEBUG: Tracked use_clipboard from regex: {copy_fn} -> {copied_var}")
+
             # Extract create_onclick handlers using regex
             # Pattern to match: handleClick = create_onclick(lambda e: setName(name.upper()))
             # Need to handle nested parentheses in lambda body using greedy match
@@ -297,18 +314,18 @@ class HandlerCompiler(ast.NodeVisitor):
             matches = re.findall(create_pattern, func_content)
             if _DEBUG: print(f"DEBUG: Regex pattern: {create_pattern}")
             if _DEBUG: print(f"DEBUG: Regex matches: {matches}")
-            
+
             for handler_name, lambda_code in matches:
                 try:
                     # Clean up the lambda code - remove whitespace
                     clean_code = lambda_code.rstrip()
                     if _DEBUG: print(f"DEBUG: Compiling handler {handler_name} with code: {clean_code}")
-                    
+
                     # Generate placeholder key
                     placeholder = _get_python_call_placeholder_from_lambda_code(clean_code)
-                    
+
                     # FIX: Pass state_setter_map to compile_handler_to_actions
-                    actions = compile_handler_to_actions(clean_code, handler_name, state_setter_map)
+                    actions = compile_handler_to_actions(clean_code, handler_name, state_setter_map, clipboard_map)
                     if _DEBUG: print(f"DEBUG: Compiled actions for {handler_name}: {actions}")
                     if actions:
                         handlers[placeholder] = actions
@@ -322,7 +339,7 @@ class HandlerCompiler(ast.NodeVisitor):
             for i, lambda_code in enumerate(inline_matches):
                 try:
                     clean_code = lambda_code.strip()
-                    actions = compile_handler_to_actions(clean_code, f'inline_handler_{i}', state_setter_map)
+                    actions = compile_handler_to_actions(clean_code, f'inline_handler_{i}', state_setter_map, clipboard_map)
                     if actions:
                         handlers[f'inline_handler_{i}'] = actions
                 except Exception as e:
@@ -356,7 +373,7 @@ class HandlerCompiler(ast.NodeVisitor):
                         try:
                             import textwrap
                             body_code = textwrap.dedent(body_code)
-                            actions = compile_handler_to_actions(body_code, handler_name, state_setter_map)
+                            actions = compile_handler_to_actions(body_code, handler_name, state_setter_map, clipboard_map)
                             if actions:
                                 handlers[handler_name] = actions
                                 if _DEBUG: print(f"DEBUG: Extracted function handler: {handler_name} -> {len(actions)} actions")
@@ -428,6 +445,7 @@ class EnhancedHandlerExtractor:
             # Build {setter: state} map so create_on* lambdas resolve setters
             # like setCounter -> count instead of the lossy name fallback.
             setter_map: Dict[str, str] = {}
+            clipboard_map: Dict[str, str] = {}
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Assign)
@@ -437,9 +455,12 @@ class EnhancedHandlerExtractor:
                     and all(isinstance(e, ast.Name) for e in node.targets[0].elts)
                     and isinstance(node.value, ast.Call)
                     and isinstance(node.value.func, ast.Name)
-                    and node.value.func.id == 'useState'
                 ):
-                    setter_map[node.targets[0].elts[1].id] = node.targets[0].elts[0].id
+                    if node.value.func.id == 'useState':
+                        setter_map[node.targets[0].elts[1].id] = node.targets[0].elts[0].id
+                    elif node.value.func.id == 'use_clipboard':
+                        # [copy_fn, copied_var] = use_clipboard(...)
+                        clipboard_map[node.targets[0].elts[0].id] = node.targets[0].elts[1].id
 
             for node in ast.walk(tree):
                 if isinstance(node, ast.Assign):
@@ -459,7 +480,7 @@ class EnhancedHandlerExtractor:
                                     placeholder = _get_python_call_placeholder_from_lambda_code(lambda_code)
                                     
                                     # Compile to actions
-                                    actions = compile_handler_to_actions(lambda_code, target_name, setter_map)
+                                    actions = compile_handler_to_actions(lambda_code, target_name, setter_map, clipboard_map)
                                     if actions:
                                         handlers[placeholder] = actions
         except Exception as e:
@@ -583,7 +604,13 @@ class EnhancedHandlerExtractor:
             for state_var, setter_func in usestate_matches:
                 state_setter_map[setter_func] = state_var
                 if _DEBUG: print(f"DEBUG: Tracked useState from regex: {setter_func} -> {state_var}")
-            
+
+            useclipboard_pattern = r'[\[\(](\w+)\s*,\s*(\w+)[\]\)]\s*=\s*use_clipboard\s*\('
+            clipboard_map = {}
+            for copy_fn, copied_var in re.findall(useclipboard_pattern, func_content):
+                clipboard_map[copy_fn] = copied_var
+                if _DEBUG: print(f"DEBUG: Tracked use_clipboard from regex: {copy_fn} -> {copied_var}")
+
             # Extract create_onclick handlers using regex
             # Pattern to match: handleClick = create_onclick(lambda e: setName(name.upper()))
             # Need to handle nested parentheses in lambda body using greedy match
@@ -591,18 +618,18 @@ class EnhancedHandlerExtractor:
             matches = re.findall(create_pattern, func_content)
             if _DEBUG: print(f"DEBUG: Regex pattern: {create_pattern}")
             if _DEBUG: print(f"DEBUG: Regex matches: {matches}")
-            
+
             for handler_name, lambda_code in matches:
                 try:
                     # Clean up the lambda code - remove whitespace
                     clean_code = lambda_code.rstrip()
                     if _DEBUG: print(f"DEBUG: Compiling handler {handler_name} with code: {clean_code}")
-                    
+
                     # Generate placeholder key
                     placeholder = _get_python_call_placeholder_from_lambda_code(clean_code)
-                    
+
                     # FIX: Pass state_setter_map to compile_handler_to_actions
-                    actions = compile_handler_to_actions(clean_code, handler_name, state_setter_map)
+                    actions = compile_handler_to_actions(clean_code, handler_name, state_setter_map, clipboard_map)
                     if _DEBUG: print(f"DEBUG: Compiled actions for {handler_name}: {actions}")
                     if actions:
                         handlers[placeholder] = actions
@@ -616,7 +643,7 @@ class EnhancedHandlerExtractor:
             for i, lambda_code in enumerate(inline_matches):
                 try:
                     clean_code = lambda_code.strip()
-                    actions = compile_handler_to_actions(clean_code, f'inline_handler_{i}', state_setter_map)
+                    actions = compile_handler_to_actions(clean_code, f'inline_handler_{i}', state_setter_map, clipboard_map)
                     if actions:
                         handlers[f'inline_handler_{i}'] = actions
                 except Exception as e:
@@ -682,7 +709,7 @@ class EnhancedHandlerExtractor:
                         try:
                             import textwrap
                             body_code = textwrap.dedent(body_code)
-                            actions = compile_handler_to_actions(body_code, handler_name, state_setter_map)
+                            actions = compile_handler_to_actions(body_code, handler_name, state_setter_map, clipboard_map)
                             if actions:
                                 handlers[handler_name] = actions
                                 if _DEBUG: print(f"DEBUG: Extracted function handler (enhanced): {handler_name} -> {len(actions)} actions")

@@ -488,8 +488,8 @@ class ComponentRenderer:
         # Your button onclick handlers expect window.NextPyActionRuntime.
         action_runtime_script = ""
         try:
-            from ..psx.runtime.js_actions_runtime import JS_ACTION_RUNTIME_SCRIPT
-            action_runtime_script = f"<script>{JS_ACTION_RUNTIME_SCRIPT}</script>\n"
+            from ..psx.runtime.js_actions_runtime import get_action_runtime_script
+            action_runtime_script = f"<script>{get_action_runtime_script()}</script>\n"
         except ImportError:
             action_runtime_script = ""
 
@@ -797,8 +797,8 @@ class ComponentRenderer:
         # Inject the new action runtime script
         action_runtime_script = ""
         try:
-            from ..psx.runtime.js_actions_runtime import JS_ACTION_RUNTIME_SCRIPT
-            action_runtime_script = f"<script>{JS_ACTION_RUNTIME_SCRIPT}</script>"
+            from ..psx.runtime.js_actions_runtime import get_action_runtime_script
+            action_runtime_script = f"<script>{get_action_runtime_script()}</script>"
         except ImportError:
             # Fallback if action runtime not available
             action_runtime_script = "<script>console.log('[NextPy] Action Runtime not available');</script>"
@@ -1145,8 +1145,8 @@ class ComponentRenderer:
             # Load action runtime script
             action_runtime_script = ""
             try:
-                from ..psx.runtime.js_actions_runtime import JS_ACTION_RUNTIME_SCRIPT
-                action_runtime_script = JS_ACTION_RUNTIME_SCRIPT
+                from ..psx.runtime.js_actions_runtime import get_action_runtime_script
+                action_runtime_script = get_action_runtime_script()
             except ImportError:
                 # Fallback if action runtime not available
                 action_runtime_script = "console.log('[NextPy] Action Runtime not available');"

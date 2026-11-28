@@ -260,6 +260,25 @@ class PSXRuntime:
                     else:
                         return html.escape(str(result))
                 else:
+                    # Compound expression (ternary, arithmetic, call, ...).
+                    # If it references any reactive variable (state key or
+                    # derived var), register it as a synthetic derived
+                    # expression so the client re-evaluates it on every
+                    # state change — e.g. {{"Copied!" if copied else "Copy"}}.
+                    dynamic_vars = self.context.get('_psx_dynamic_vars') or []
+                    derived_exprs = self.context.get('_psx_derived_expressions')
+                    if derived_exprs is not None and dynamic_vars:
+                        import re as _re
+                        referenced = any(
+                            _re.search(r'\b' + _re.escape(v) + r'\b', expr)
+                            for v in dynamic_vars
+                        )
+                        if referenced:
+                            counter = self.context.get('_psx_inline_expr_counter', 0)
+                            self.context['_psx_inline_expr_counter'] = counter + 1
+                            synth = f'_inline_expr_{counter}'
+                            derived_exprs[synth] = expr
+                            return f'<span data-bind="textContent:{synth}">{html.escape(str(result))}</span>'
                     return html.escape(str(result))
         elif isinstance(node, LogicNode):
             return self.execute_logic(node)
@@ -778,12 +797,26 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                 if_body = psx_str[end_pos:if_pos]
                 if_body = re.sub(r'\{/(if|elif|else)\}', '', if_body).strip()
                 
-                # Check for else clause
+                # Check for else clause - handle both {else: and else: patterns
                 else_body = ''
                 if '{else:' in if_body:
                     if_part, else_part = if_body.split('{else:', 1)
                     if_body = if_part.strip()
                     else_body = else_part.strip()
+                elif '{else}' in if_body:
+                    if_part, else_part = if_body.split('{else}', 1)
+                    if_body = if_part.strip()
+                    else_body = else_part.strip()
+                elif '\nelse:' in if_body or if_body.strip().startswith('else:'):
+                    # Handle else: on its own line (PSX syntax without braces)
+                    parts = if_body.split('\nelse:', 1)
+                    if len(parts) == 2:
+                        if_body = parts[0].strip()
+                        else_body = parts[1].strip()
+                    elif if_body.strip().startswith('else:'):
+                        # else: is at the start (shouldn't happen but handle it)
+                        else_body = if_body.strip()[5:].strip()
+                        if_body = ''
                 
                 # Evaluate condition
                 if engine.evaluate(condition):
@@ -792,13 +825,12 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                     result = process_python_logic(else_body, enhanced_context) if else_body else ''
                 
                 # FIX: Wrap conditional content in a span with data attributes for client-side updates
-                if_result = process_python_logic(if_body, enhanced_context)
-                else_result = process_python_logic(else_body, enhanced_context) if else_body else ''
-                
-                # Escape the condition for HTML attribute using html.escape
+                # Pass PSX source (if_body/else_body) to _render_if_branch so client-side
+                # can evaluate {expr} placeholders when state changes. Only render to HTML
+                # if branch contains component tags (capitalized).
                 escaped_condition = html.escape(condition)
-                escaped_if_true = html.escape(_render_if_branch(if_result, enhanced_context))
-                escaped_if_false = html.escape(_render_if_branch(else_result, enhanced_context))
+                escaped_if_true = html.escape(_render_if_branch(if_body, enhanced_context))
+                escaped_if_false = html.escape(_render_if_branch(else_body, enhanced_context) if else_body else '')
                 
                 return f'<span data-if-condition="{escaped_condition}" data-if-true="{escaped_if_true}" data-if-false="{escaped_if_false}">{result}</span>'
                     
@@ -932,14 +964,11 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                         result = process_python_logic(else_part, enhanced_context)
                     
                     # FIX: Wrap conditional content in a span with data attributes for client-side updates
-                    # This allows the JavaScript runtime to re-evaluate the condition when state changes
-                    if_result = process_python_logic(if_part, enhanced_context)
-                    else_result = process_python_logic(else_part, enhanced_context)
-                    
-                    # Escape the condition for HTML attribute
+                    # Pass PSX source (if_part/else_part) to _render_if_branch so client-side
+                    # can evaluate {expr} placeholders when state changes.
                     escaped_condition = html.escape(condition)
-                    escaped_if_true = html.escape(_render_if_branch(if_result, enhanced_context))
-                    escaped_if_false = html.escape(_render_if_branch(else_result, enhanced_context))
+                    escaped_if_true = html.escape(_render_if_branch(if_part, enhanced_context))
+                    escaped_if_false = html.escape(_render_if_branch(else_part, enhanced_context))
                     
                     return f'<span data-if-condition="{escaped_condition}" data-if-true="{escaped_if_true}" data-if-false="{escaped_if_false}">{result}</span>'
                 else:
@@ -952,9 +981,10 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                         result = ''
                     
                     # FIX: Wrap conditional content in a span with data attributes for client-side updates
-                    if_result = process_python_logic(if_part, enhanced_context)
+                    # Pass PSX source (if_part) to _render_if_branch so client-side
+                    # can evaluate {expr} placeholders when state changes.
                     escaped_condition = html.escape(condition)
-                    escaped_if_true = html.escape(_render_if_branch(if_result, enhanced_context))
+                    escaped_if_true = html.escape(_render_if_branch(if_part, enhanced_context))
                     
                     return f'<span data-if-condition="{escaped_condition}" data-if-true="{escaped_if_true}" data-if-false="">{result}</span>'
                         
@@ -1094,20 +1124,84 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
         # Extract the condition (between "if " and ":")
         condition = text[start_brace + 4:end_condition].strip()
         
-        # Look for else block
+        # Look for else block - handle both {else: and else: patterns
         else_pos = text.find('{else:', end_condition)
+        else_pos_braceless = -1
+        if else_pos == -1:
+            # Look for else: on its own line
+            else_pos_braceless = text.find('\nelse:', end_condition)
+            if else_pos_braceless == -1:
+                else_pos_braceless = text.find(' else:', end_condition)
+        
+        # Helper to count braces while skipping {{...}} expressions
+        def count_braces_skip_expressions(s, start, end):
+            """Count { and } but skip {{...}} expression blocks"""
+            count = 0
+            i = start
+            while i < end:
+                if s[i:i+2] == '{{':
+                    # Skip {{...}} expression
+                    j = i + 2
+                    depth = 1
+                    while j < end and depth > 0:
+                        if s[j:j+2] == '{{':
+                            depth += 1
+                            j += 2
+                        elif s[j:j+2] == '}}':
+                            depth -= 1
+                            j += 2
+                        else:
+                            j += 1
+                    i = j
+                    continue
+                elif s[i] == '{':
+                    count += 1
+                elif s[i] == '}':
+                    count -= 1
+                i += 1
+            return count
         
         # Find the matching closing brace
-        if else_pos != -1:
+        if else_pos != -1 or else_pos_braceless != -1:
             # Has else block
-            if_body = text[end_condition + 1:else_pos]
+            if else_pos != -1:
+                if_body = text[end_condition + 1:else_pos]
+                else_start = else_pos + 6  # Skip '{else:'
+            else:
+                # Braceless else: - find the actual 'else:' position
+                if else_pos_braceless != -1:
+                    # else_pos_braceless points to \n or space before 'else:'
+                    # Find the actual 'else:' start
+                    else_colon_pos = text.find('else:', else_pos_braceless)
+                    if else_colon_pos != -1:
+                        else_pos = else_colon_pos  # Point to 'e' in 'else:'
+                    else:
+                        else_pos = else_pos_braceless
+                else:
+                    else_pos = else_pos_braceless
+                if_body = text[end_condition + 1:else_pos]
+                else_start = else_pos + 5  # Skip 'else:' (5 chars: e,l,s,e,:)
             
             # Find matching closing brace for the entire block
-            # Start counting from after the else position
             brace_count = 1
-            pos = else_pos + 6  # Skip '{else:'
+            pos = else_start
             while pos < len(text) and brace_count > 0:
-                if text[pos] == '{':
+                if text[pos:pos+2] == '{{':
+                    # Skip {{...}} expression
+                    j = pos + 2
+                    depth = 1
+                    while j < len(text) and depth > 0:
+                        if text[j:j+2] == '{{':
+                            depth += 1
+                            j += 2
+                        elif text[j:j+2] == '}}':
+                            depth -= 1
+                            j += 2
+                        else:
+                            j += 1
+                    pos = j
+                    continue
+                elif text[pos] == '{':
                     brace_count += 1
                 elif text[pos] == '}':
                     brace_count -= 1
@@ -1117,14 +1211,29 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                 pos += 1
             
             if brace_count == 0:
-                else_body = text[else_pos + 6:end_pos - 1]  # Skip '{else:'
+                else_body = text[else_start:end_pos - 1]
                 return (condition, if_body, else_body, start_brace, end_pos)
         else:
             # No else block - find matching closing brace for if body
             brace_count = 1
             pos = end_condition + 1
             while pos < len(text) and brace_count > 0:
-                if text[pos] == '{':
+                if text[pos:pos+2] == '{{':
+                    # Skip {{...}} expression
+                    j = pos + 2
+                    depth = 1
+                    while j < len(text) and depth > 0:
+                        if text[j:j+2] == '{{':
+                            depth += 1
+                            j += 2
+                        elif text[j:j+2] == '}}':
+                            depth -= 1
+                            j += 2
+                        else:
+                            j += 1
+                    pos = j
+                    continue
+                elif text[pos] == '{':
                     brace_count += 1
                 elif text[pos] == '}':
                     brace_count -= 1
@@ -1201,7 +1310,9 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
             if_result = process_python_logic(if_body, enhanced_context)
             else_result = process_python_logic(else_body, enhanced_context) if else_body else ''
             
-            if engine.evaluate(condition):
+            cond_result = engine.evaluate(condition)
+            
+            if cond_result:
                 processed_content = if_result
             else:
                 if else_body:
@@ -1210,9 +1321,11 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                     processed_content = ''
             
             # FIX: Wrap conditional content in a span with data attributes for client-side updates
+            # Pass PSX source (if_body/else_body) to _render_if_branch so client-side
+            # can evaluate {expr} placeholders when state changes.
             escaped_condition = html.escape(condition)
-            escaped_if_true = html.escape(_render_if_branch(if_result, enhanced_context))
-            escaped_if_false = html.escape(_render_if_branch(else_result, enhanced_context))
+            escaped_if_true = html.escape(_render_if_branch(if_body, enhanced_context))
+            escaped_if_false = html.escape(_render_if_branch(else_body, enhanced_context) if else_body else '')
             # FIX: Add data-component-id for dependency tracking
             component_id = enhanced_context.get('_component_id', '')
             

@@ -407,11 +407,24 @@ class NextPyActionRuntime {
             }
         } else if (this.functions.has(funcName)) {
             const func = this.functions.get(funcName);
+            // Builtins flagged __needsComponentId receive the component id
+            // first so they can read/write that component's state (e.g. the
+            // use_clipboard hook's `copied` flag).
+            if (func.__needsComponentId) {
+                return func(componentId, ...evaluatedArgs, evaluatedKwargs || {});
+            }
             return func(...evaluatedArgs, evaluatedKwargs || {});
         } else if (typeof window[funcName] === 'function') {
             return window[funcName](...evaluatedArgs);
         } else {
-            throw new Error(`Unknown function: ${funcName}`);
+            const componentFns = component && component.functions ? [...component.functions.keys()] : [];
+            throw new Error(
+                `Unknown function: ${funcName}. ` +
+                `Searched component functions [${componentFns.join(', ')}] and runtime builtins. ` +
+                `If '${funcName}' was recently added to the NextPy runtime or a hook, ` +
+                `restart the dev server — the JS runtime is embedded in the page HTML at render time ` +
+                `and a running server keeps the old copy in memory.`
+            );
         }
     }
 
@@ -2338,6 +2351,74 @@ class NextPyActionRuntime {
         // Console functions
         this.functions.set('console_log', console.log);
         this.functions.set('alert', (msg) => alert(msg));
+
+        // Clipboard functions
+        const writeClipboardText = (text) => {
+            try {
+                let pending;
+                if (navigator.clipboard && window.isSecureContext) {
+                    pending = navigator.clipboard.writeText(text);
+                } else {
+                    // Fallback for non-HTTPS local dev
+                    const el = document.createElement('textarea');
+                    el.value = text;
+                    el.style.position = 'fixed';
+                    el.style.opacity = '0';
+                    document.body.appendChild(el);
+                    el.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(el);
+                    pending = Promise.resolve();
+                }
+                return Promise.resolve(pending).catch((error) => {
+                    console.error('[NextPy] Clipboard write failed:', error);
+                });
+            } catch (error) {
+                console.error('[NextPy] Clipboard write failed:', error);
+                return Promise.resolve();
+            }
+        };
+
+        this.functions.set('copy_to_clipboard', (text) => {
+            writeClipboardText(text);
+            return true;
+        });
+
+        // use_clipboard hook support: compiled `copy(text)` calls inside
+        // handlers are rewritten to this builtin. It receives the component
+        // id first (via __needsComponentId) plus kwargs.state_key naming the
+        // hook's `copied` state variable, then flips it true, writes the
+        // clipboard, and schedules the reset.
+        const useClipboardCopy = (componentId, text, kwargs = {}) => {
+            const stateKey = kwargs.state_key || 'copied';
+            const resetMs = kwargs.reset_ms || 2000;
+            const component = componentId ? this.components.get(componentId) : null;
+
+            if (!component) {
+                console.warn('[NextPy] __use_clipboard_copy__: component not found:', componentId);
+                writeClipboardText(text);
+                return true;
+            }
+
+            const setCopied = (value) => {
+                const current = this.components.get(componentId);
+                if (!current) return;
+                const oldValue = current.state[stateKey];
+                current.state[stateKey] = value;
+                current.listeners.forEach((listener) => {
+                    if (listener.stateKey === stateKey) listener.callback(value);
+                });
+                this._triggerComponentUpdate(componentId, stateKey, value, oldValue);
+            };
+
+            setCopied(true);
+            writeClipboardText(text).finally(() => {
+                setTimeout(() => setCopied(false), resetMs);
+            });
+            return true;
+        };
+        useClipboardCopy.__needsComponentId = true;
+        this.functions.set('__use_clipboard_copy__', useClipboardCopy);
     }
 
     _executeDefineFunction(data, componentId) {
@@ -2564,3 +2645,40 @@ if (typeof document !== 'undefined') {
 console.log('[NextPy] Action Runtime loaded');
 })();
 """
+
+import os
+import time
+import warnings
+
+# Timestamp of when this module was first imported.  The JS runtime above is
+# embedded verbatim into every rendered page, so edits to this file are NOT
+# picked up by a running server — Python caches the module.  Comparing the
+# file's mtime against this timestamp lets us warn loudly instead of letting
+# users hit cryptic "Unknown function" errors in the browser.
+_MODULE_LOADED_AT = time.time()
+_STALE_WARNING_EMITTED = False
+
+
+def runtime_is_stale() -> bool:
+    """Return True if js_actions_runtime.py changed after import."""
+    try:
+        return os.path.getmtime(__file__) > _MODULE_LOADED_AT
+    except OSError:
+        return False
+
+
+def get_action_runtime_script() -> str:
+    """Return JS_ACTION_RUNTIME_SCRIPT, warning once if the runtime file
+    was modified after this process imported it (stale embedded runtime)."""
+    global _STALE_WARNING_EMITTED
+    if runtime_is_stale() and not _STALE_WARNING_EMITTED:
+        _STALE_WARNING_EMITTED = True
+        warnings.warn(
+            "nextpy.psx.runtime.js_actions_runtime was modified after the "
+            "server started. The embedded JS runtime is stale — restart the "
+            "dev server to pick up changes (otherwise the browser will run "
+            "the old runtime and report 'Unknown function' errors).",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return JS_ACTION_RUNTIME_SCRIPT
