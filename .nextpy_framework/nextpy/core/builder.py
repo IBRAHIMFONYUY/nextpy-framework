@@ -15,7 +15,9 @@ from nextpy.core.component_router import ComponentRouter, ComponentRoute
 from nextpy.core.renderer import Renderer
 from nextpy.core.data_fetching import (
     PageContext,
+    PageNotFoundError,
     PropsResult,
+    RedirectError,
     execute_data_fetching,
     execute_data_fetching_result,
     get_static_paths_for_route,
@@ -222,6 +224,14 @@ class Builder:
             
             print(f"  Built: {path} -> {output_path}")
             
+        except RedirectError as e:
+            # Next.js semantics: a redirect during SSG means the page is not
+            # generated (e.g. auth-guarded pages redirect to /login at build
+            # time). Skip quietly instead of failing the build.
+            print(f"  Skipped: {path} -> redirect to {e.destination}")
+        except PageNotFoundError:
+            # Page opted out of static generation via not_found: True.
+            print(f"  Skipped: {path} -> not found")
         except Exception as e:
             print(f"  Error building {path}: {e}")
             

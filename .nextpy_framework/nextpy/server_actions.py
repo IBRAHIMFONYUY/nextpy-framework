@@ -135,7 +135,7 @@ class ServerAction:
         }
     
     @classmethod
-    async def execute(cls, name: str, request: Request, response=None, params=None) -> Dict[str, Any]:
+    async def execute(cls, name: str, request: Request, response=None, params=None, files=None) -> Dict[str, Any]:
         """
         Execute a server action
         
@@ -144,6 +144,10 @@ class ServerAction:
             request: FastAPI request object
             response: FastAPI response object (for setting cookies, headers, etc.)
             params: Action parameters as dict
+            files: Optional {field_name: UploadFile} from a multipart request;
+                   each field is injected into kwargs when the action
+                   signature declares a parameter with that name, and the
+                   whole dict is injected as ``files`` when declared.
             
         Returns:
             Action result as dictionary
@@ -208,6 +212,16 @@ class ServerAction:
             request.state.user_id = user.id
             if 'user' in sig.parameters:
                 kwargs['user'] = user
+
+        # Inject uploaded files: a field named after a parameter becomes
+        # that parameter's UploadFile; a ``files`` parameter receives the
+        # whole {field: UploadFile} dict.
+        if files:
+            for field_name, upload in files.items():
+                if field_name in sig.parameters:
+                    kwargs[field_name] = upload
+            if 'files' in sig.parameters:
+                kwargs['files'] = files
 
         # Add request context if function accepts it
         if 'request' in sig.parameters:
@@ -321,6 +335,23 @@ async def get_health_status():
 
 
 @server_action()
+async def save_upload(file, directory: str = "general", request: Request = None):
+    """Save an uploaded file (multipart field ``file``) and return its URL.
+
+    Callable from PSX via ``window.nextpy.callAction('save_upload', file)``
+    or ``window.nextpy.uploadFile``-style helpers. ``directory`` may also be
+    passed through action params.
+    """
+    from nextpy.utils import file_upload
+    path = await file_upload.upload_file(file, directory=directory)
+    return {
+        "path": path,
+        "url": file_upload.get_upload_url(path),
+        "filename": path.rsplit("/", 1)[-1],
+    }
+
+
+@server_action()
 async def get_current_user(request: Request):
     """Get the currently authenticated user, or ``None``."""
     try:
@@ -418,5 +449,6 @@ __all__ = [
     'FormValidator',
     'ActionSchema',
     'get_health_status',
+    'save_upload',
     'get_current_user',
 ]

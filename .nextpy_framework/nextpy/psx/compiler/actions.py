@@ -6,7 +6,7 @@ Replacing regex-based compilation with AST-based action generation
 import os
 import ast
 import re
-from typing import Dict, List, Any, Union, Optional
+from typing import Dict, List, Any, Union, Optional, Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -82,6 +82,49 @@ class Action:
             return data
 
 
+# Module-level constants made available to compiled handlers.  Set via
+# ``set_compile_constants()`` before compiling a component's handlers so
+# names like ``DARK_THEME_CSS`` resolve to their literal values client-side.
+_compile_constants: Dict[str, Any] = {}
+_constants_source_cache: Dict[int, Dict[str, Any]] = {}
+
+
+def _is_literal_safe(value: Any) -> bool:
+    """True for values that serialize cleanly to a JS literal."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_is_literal_safe(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _is_literal_safe(v) for k, v in value.items())
+    return False
+
+
+def set_compile_constants(func: Optional[Callable] = None, exclude: Optional[set] = None) -> None:
+    """Snapshot literal-safe module globals of ``func`` for handler compilation.
+
+    Only plain data (str/int/float/bool/None and nested list/tuple/dict of
+    those) is inlined — functions, classes and other objects are skipped.
+    ``exclude`` names (state variables, handler params) are removed so
+    reactive state always wins over a same-named module constant.
+    """
+    global _compile_constants
+    if func is None:
+        _compile_constants = {}
+        return
+    globs = getattr(func, '__globals__', None) or {}
+    key = id(globs)
+    cached = _constants_source_cache.get(key)
+    if cached is None:
+        cached = {
+            name: value for name, value in globs.items()
+            if not name.startswith('_') and _is_literal_safe(value)
+        }
+        _constants_source_cache[key] = cached
+    excluded = set(exclude or ())
+    _compile_constants = {k: v for k, v in cached.items() if k not in excluded}
+
+
 class ActionCompiler:
     """AST-based action compiler replacing regex-based compilation"""
 
@@ -114,9 +157,13 @@ class ActionCompiler:
         'print': 'console.log',
     }
 
-    def __init__(self):
+    def __init__(self, constants: Optional[Dict[str, Any]] = None):
         self.current_scope = {}
         self.handler_context = {}
+        self.constants = constants or {}
+        self.diagnostics: List[str] = []
+        self._source: str = ""
+        self._handler_name: str = ""
     
     def compile_handler(self, handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None, clipboard_map: Dict[str, str] = None) -> List[Action]:
         """Compile handler code to structured actions"""
@@ -126,14 +173,48 @@ class ActionCompiler:
         self.state_setter_map = state_setter_map or {}
         # Map of use_clipboard copy-fn names -> copied state key
         self.clipboard_map = clipboard_map or {}
+        self.diagnostics = []
+        self._source = handler_code
+        self._handler_name = handler_name
         if _DEBUG: print(f"DEBUG compile_handler: state_setter_map = {self.state_setter_map}")
         
         try:
+            # Snapshot module constants for this compilation, minus any names
+            # bound locally inside the handler (assignments, params, loop
+            # vars, comprehension targets) so locals always shadow constants.
+            self.constants = dict(_compile_constants)
+            tree = None
+            if handler_code.strip().startswith('lambda'):
+                wrapped_code = f"({handler_code})"
+                tree = ast.parse(wrapped_code, mode='eval')
+            else:
+                tree = ast.parse(handler_code)
+            local_names = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                    local_names.add(node.id)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    args = node.args
+                    for a in list(args.args) + list(args.kwonlyargs):
+                        local_names.add(a.arg)
+                    if args.vararg:
+                        local_names.add(args.vararg.arg)
+                    if args.kwarg:
+                        local_names.add(args.kwarg.arg)
+                elif isinstance(node, ast.comprehension):
+                    for n in ast.walk(node.target):
+                        if isinstance(n, ast.Name):
+                            local_names.add(n.id)
+                elif isinstance(node, (ast.For, ast.AsyncFor)):
+                    for n in ast.walk(node.target):
+                        if isinstance(n, ast.Name):
+                            local_names.add(n.id)
+            for name in local_names:
+                self.constants.pop(name, None)
+
             # Handle lambda expressions by wrapping them
             if handler_code.strip().startswith('lambda'):
                 # Wrap lambda in a function call to make it valid Python
-                wrapped_code = f"({handler_code})"
-                tree = ast.parse(wrapped_code, mode='eval')
                 if isinstance(tree.body, ast.Lambda):
                     # Compile the lambda body directly
                     action = self._compile_expression(tree.body.body)
@@ -141,10 +222,22 @@ class ActionCompiler:
                         return [action]
             else:
                 # Regular function code
-                tree = ast.parse(handler_code)
                 actions = self._compile_statements(tree.body)
+                if self.diagnostics:
+                    # Surface unsupported constructs loudly — server console
+                    # for the developer, PRINT action for the browser.
+                    message = (
+                        f"[nextpy] Unsupported Python in client handler "
+                        f"'{handler_name}': " + "; ".join(self.diagnostics)
+                    )
+                    print(f"⚠️  {message}")
+                    actions.append(Action(
+                        type=ActionType.PRINT,
+                        data={"message": message},
+                        metadata={"compiler_warning": True},
+                    ))
                 return actions
-            
+
             return []
             
         except SyntaxError as e:
@@ -188,6 +281,24 @@ class ActionCompiler:
             return self._compile_return(node)
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Attribute):
             return self._compile_expression(node.value)
+        elif isinstance(node, ast.Pass):
+            return None
+        return self._unsupported(node)
+
+    def _unsupported(self, node: ast.AST) -> None:
+        """Record a line-precise diagnostic for an unsupported construct."""
+        lineno = getattr(node, 'lineno', '?')
+        seg = ""
+        try:
+            seg = ast.get_source_segment(self._source, node) or ""
+        except Exception:
+            pass
+        seg = seg.strip().replace("\n", " ")[:80]
+        msg = f"line {lineno}: {type(node).__name__}"
+        if seg:
+            msg += f" ({seg})"
+        if msg not in self.diagnostics:
+            self.diagnostics.append(msg)
         return None
 
     def _compile_expression(self, node: ast.AST) -> Optional[Action]:
@@ -218,8 +329,8 @@ class ActionCompiler:
             return self._compile_lambda(node)
         elif isinstance(node, ast.IfExp):
             return self._compile_conditional(node)
-        
-        return None
+
+        return self._unsupported(node)
 
     def _compile_if(self, node: ast.If) -> Optional[Action]:
         """Compile if/else block to IF action"""
@@ -282,7 +393,7 @@ class ActionCompiler:
             if len(vars_) != len(target.elts):
                 return None
         else:
-            return None
+            return self._unsupported(target)
 
         iterable = self._compile_expression(node.iter)
         if iterable is None:
@@ -667,6 +778,16 @@ class ActionCompiler:
     
     def _compile_variable(self, node: ast.Name) -> Action:
         """Compile variable reference to action"""
+        # Module-level constants inlined as literals (scope resolution)
+        if node.id in self.constants:
+            value = self.constants[node.id]
+            return Action(
+                type=ActionType.CONSTANT,
+                data={
+                    "value": value,
+                    "type": type(value).__name__
+                }
+            )
         return Action(
             type=ActionType.VARIABLE,
             data={
@@ -783,7 +904,7 @@ class ActionCompiler:
             return self._compile_navigate(node.value.value)
         
         if not isinstance(target, ast.Name):
-            return None
+            return self._unsupported(target)
         
         target_name = target.id
         # Unwrap await: result = await callServerAction(...) -> compile the inner call
@@ -1084,5 +1205,6 @@ action_compiler = ActionCompiler()
 
 def compile_handler_to_actions(handler_code: str, handler_name: str, state_setter_map: Dict[str, str] = None, clipboard_map: Dict[str, str] = None) -> List[Dict[str, Any]]:
     """Compile handler code to structured actions (main entry point)"""
-    actions = action_compiler.compile_handler(handler_code, handler_name, state_setter_map, clipboard_map)
+    compiler = ActionCompiler()
+    actions = compiler.compile_handler(handler_code, handler_name, state_setter_map, clipboard_map)
     return [action.to_dict() for action in actions]

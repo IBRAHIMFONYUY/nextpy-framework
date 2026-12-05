@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nextpy-framework"
-version = "5.3.0"
+version = "5.3.2"
 description = "The Python Web Framework introducing file-based routing, SSR, and SSG and more"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -61,6 +61,7 @@ dependencies = [
 dev = [
     "pytest>=7.0",
     "pytest-asyncio>=0.21.0",
+    "pytest-cov>=4.0",
     "black>=23.0",
     "mypy>=1.0",
 ]

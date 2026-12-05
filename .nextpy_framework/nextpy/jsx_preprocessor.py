@@ -2,6 +2,15 @@
 NextPy JSX Preprocessor - Transform Python files with JSX syntax to valid Python
 Converts <div>...</div> to jsx('<div>...</div>') calls
 """
+# DEPRECATED: legacy JSX pipeline. PSX (nextpy.psx) is the canonical
+# component system; this module is kept for backwards compatibility
+# with .py.jsx files and nextpy.jsx helpers. New code should use PSX.
+import warnings as _warnings
+_warnings.warn(
+    'nextpy.jsx_preprocessor is deprecated; use nextpy.psx (PSX) instead',
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import re
 import os

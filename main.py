@@ -3,14 +3,8 @@ NextPy Application Entry Point
 This is the main file that runs the NextPy server
 """
 
-import sys
-from pathlib import Path
 import subprocess
-
-
-
-# Add framework to path
-sys.path.insert(0, str(Path(__file__).parent / ".nextpy_framework"))
+from pathlib import Path
 
 
 

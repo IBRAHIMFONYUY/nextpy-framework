@@ -2,6 +2,15 @@
 NextPy JSX - JSX-like syntax for Python components
 Allows writing HTML-like structures in Python, similar to React/Next.js JSX
 """
+# DEPRECATED: legacy JSX pipeline. PSX (nextpy.psx) is the canonical
+# component system; this module is kept for backwards compatibility
+# with .py.jsx files and nextpy.jsx helpers. New code should use PSX.
+import warnings as _warnings
+_warnings.warn(
+    'nextpy.jsx is deprecated; use nextpy.psx (PSX) instead',
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 from typing import Any, Dict, List, Union, Optional
 from dataclasses import dataclass

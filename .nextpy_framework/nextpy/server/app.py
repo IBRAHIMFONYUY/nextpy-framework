@@ -6,6 +6,7 @@ Handles routing, SSR, API routes, and static file serving using PSX for everythi
 import os
 import re
 import sys
+import json
 import asyncio
 import hashlib
 import threading
@@ -148,6 +149,14 @@ class NextPyApp:
         
         # Scan pages for routes
         self.router.scan_pages()
+
+        # Startup diagnostics: on serverless platforms a wrong cwd or a
+        # missing pages/ bundle silently yields zero routes (every page 404s).
+        _routes = getattr(self.router, "routes", None) or getattr(self.router, "_routes", None) or []
+        print(
+            f"[NextPy] pages_dir={self.pages_dir.resolve()} "
+            f"exists={self.pages_dir.exists()} routes={len(_routes)}"
+        )
         
         # Check if we should enable demo mode
         if isinstance(self.router, Router) and demo_router.should_serve_demo():
@@ -295,6 +304,19 @@ class NextPyApp:
         # Add security headers middleware
         @self.app.middleware("http")
         async def add_security_headers(request: Request, call_next):
+            # CSRF: reject unsafe form posts that carry a session cookie but
+            # no valid token. JSON/API requests are exempt (preflight-protected).
+            if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                try:
+                    from ..security import verify_csrf
+                    if not verify_csrf(request):
+                        return JSONResponse(
+                            {"detail": "CSRF token missing or invalid"},
+                            status_code=403,
+                        )
+                except Exception:
+                    pass
+
             response = await call_next(request)
 
             # Add Content Security Policy
@@ -349,6 +371,41 @@ class NextPyApp:
             except Exception:
                 # Non-fatal: continue if registration fails
                 pass
+
+            # Next.js semantics: files in public/ are served at the site root
+            # (public/images/logo.png -> /images/logo.png). Serverless platforms
+            # like Vercel serve public/ at the root themselves and exclude it
+            # from the function bundle, so the /static mount 404s there. This
+            # middleware serves root-relative public files locally too, so the
+            # same asset paths work in dev and in production.
+            _public_root = self.public_dir.resolve()
+            _reserved = ("static/", "uploads/", "_nextpy/", "api/", "__")
+
+            @self.app.middleware("http")
+            async def _serve_public_root(request, call_next):
+                if request.method in ("GET", "HEAD"):
+                    rel = request.url.path.lstrip("/")
+                    if rel and not rel.startswith(_reserved):
+                        candidate = (_public_root / rel).resolve()
+                        try:
+                            if candidate.is_file() and candidate.is_relative_to(_public_root):
+                                from starlette.responses import FileResponse
+                                return FileResponse(candidate)
+                        except (OSError, ValueError):
+                            pass
+                return await call_next(request)
+        # Serve user-uploaded files (nextpy.utils.file_upload writes here).
+        # Created eagerly so the mount never 500s on a fresh project.
+        try:
+            uploads_dir = Path("uploads")
+            uploads_dir.mkdir(parents=True, exist_ok=True)
+            self.app.mount(
+                "/uploads",
+                StaticFiles(directory=str(uploads_dir)),
+                name="uploads",
+            )
+        except Exception:
+            pass
         nextpy_static = self.out_dir / "_nextpy" / "static"
         if nextpy_static.exists():
             self.app.mount(
@@ -422,7 +479,15 @@ class NextPyApp:
                     "Connection": "keep-alive",
                 },
             )
-    
+
+        # CSRF token endpoint — returns the token bound to the session cookie
+        # so client helpers (callAction, uploadFile) can send it back.
+        @self.app.get("/__nextpy/csrf")
+        async def csrf_token_endpoint(request: Request):
+            from ..security import csrf_token_for
+            session_id = request.cookies.get("nextpy_session", "")
+            return JSONResponse({"token": csrf_token_for(session_id) if session_id else ""})
+
     def _load_project_api(self) -> None:
         """Load project API modules before mounting the native API router.
 
@@ -683,16 +748,36 @@ Allow: /
         
         async def execute_action(request: Request):
             try:
-                data = await request.json()
-                action_name = data.get("action")
-                params = data.get("params", {})
-                
+                content_type = request.headers.get("content-type", "")
+                files = None
+                if content_type.startswith("multipart/form-data"):
+                    # Multipart server-action call: fields `action` (name),
+                    # `params` (JSON string), plus any file fields which are
+                    # injected into the action's kwargs by name.
+                    form = await request.form()
+                    action_name = form.get("action")
+                    params_raw = form.get("params", "{}")
+                    try:
+                        params = json.loads(params_raw) if isinstance(params_raw, str) else (params_raw or {})
+                    except Exception:
+                        params = {}
+                    files = {}
+                    for key, value in form.multi_items():
+                        if hasattr(value, "filename") and hasattr(value, "read"):
+                            files[key] = value
+                else:
+                    data = await request.json()
+                    action_name = data.get("action")
+                    params = data.get("params", {})
+
                 if not action_name:
                     return JSONResponse({"error": "action name is required"}, status_code=400)
-                
+
                 # Create a response object so actions can set cookies/headers
                 action_response = FastAPIResponse()
-                result = await ServerAction.execute(action_name, request, response=action_response, params=params)
+                result = await ServerAction.execute(
+                    action_name, request, response=action_response, params=params, files=files
+                )
                 
                 # Build the JSON response with cookies from action_response
                 json_response = JSONResponse(result)
@@ -782,7 +867,6 @@ Allow: /
         for route in self.router.get_all_routes():
             if route.is_api:
                 # API routes - FIXED: use default argument to capture route correctly
-                from fastapi import Request
                 def create_api_handler(route_obj):
                     async def api_handler(request: Request):
                         # ``route_obj`` is captured in the closure.  Using it as

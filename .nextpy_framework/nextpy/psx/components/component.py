@@ -215,6 +215,11 @@ def component(func):
         for key, value in component_locals.items():
             if not key.startswith('_') and key not in ['func', 'props', 'result', 'execution_result', 'execute_component', 'wrapper', 'execute_with_locals', 'component_locals', 'component_frame', 'frame', 'current_frame', 'original_globals']:
                 context[key] = value
+
+        # Expose the props dict itself so JSX expressions like
+        # ``{props.get('slug', 'home')}`` resolve — the locals loop above
+        # deliberately skips the ``props`` name, so add it explicitly.
+        context['props'] = props
         
         # Add module-level functions (like sub-components) to context
         # This allows <ApplyButton /> inside @component to resolve

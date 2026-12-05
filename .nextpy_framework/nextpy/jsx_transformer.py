@@ -1,6 +1,15 @@
 """
 JSX Transformer - Runtime transformation of JSX syntax in Python files
 """
+# DEPRECATED: legacy JSX pipeline. PSX (nextpy.psx) is the canonical
+# component system; this module is kept for backwards compatibility
+# with .py.jsx files and nextpy.jsx helpers. New code should use PSX.
+import warnings as _warnings
+_warnings.warn(
+    'nextpy.jsx_transformer is deprecated; use nextpy.psx (PSX) instead',
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import os
 import sys

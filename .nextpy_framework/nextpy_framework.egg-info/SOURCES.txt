@@ -16,8 +16,8 @@ pyproject.toml
 .nextpy_framework/nextpy/jsx.py
 .nextpy_framework/nextpy/jsx_preprocessor.py
 .nextpy_framework/nextpy/jsx_transformer.py
+.nextpy_framework/nextpy/migrations.py
 .nextpy_framework/nextpy/package.json
-.nextpy_framework/nextpy/plugins.py
 .nextpy_framework/nextpy/py.typed
 .nextpy_framework/nextpy/security.py
 .nextpy_framework/nextpy/server_actions.py
@@ -69,6 +69,7 @@ pyproject.toml
 .nextpy_framework/nextpy/psx/__init__.py
 .nextpy_framework/nextpy/psx/compiler/actions.py
 .nextpy_framework/nextpy/psx/compiler/handler_compiler.py
+.nextpy_framework/nextpy/psx/components/clipboard.py
 .nextpy_framework/nextpy/psx/components/component.py
 .nextpy_framework/nextpy/psx/core/__init__.py
 .nextpy_framework/nextpy/psx/core/ast_nodes.py
@@ -107,6 +108,7 @@ pyproject.toml
 .nextpy_framework/nextpy/source/conf.py
 .nextpy_framework/nextpy/styles/styles.css
 .nextpy_framework/nextpy/tests/HANDLER_REGISTRATION_SYSTEM.py
+.nextpy_framework/nextpy/tests/conftest.py
 .nextpy_framework/nextpy/tests/setup_complete.py
 .nextpy_framework/nextpy/tests/test_autodebug_enhanced.py
 .nextpy_framework/nextpy/tests/test_cli_scaffolding.py
@@ -145,7 +147,9 @@ pyproject.toml
 .nextpy_framework/nextpy/utils/__init__.py
 .nextpy_framework/nextpy/utils/cache.py
 .nextpy_framework/nextpy/utils/email.py
+.nextpy_framework/nextpy/utils/errors.py
 .nextpy_framework/nextpy/utils/file_upload.py
+.nextpy_framework/nextpy/utils/images.py
 .nextpy_framework/nextpy/utils/logging.py
 .nextpy_framework/nextpy/utils/search.py
 .nextpy_framework/nextpy/utils/seo.py

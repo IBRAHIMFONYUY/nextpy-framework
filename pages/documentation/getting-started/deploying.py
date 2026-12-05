@@ -22,6 +22,19 @@ nextpy start --port 5000 --host 0.0.0.0
 # Or serve behind a process manager:
 # gunicorn -w 4 -k uvicorn.workers.UvicornWorker main:app"""
 
+    vercel_example = """# Vercel environment variables (Project → Settings → Environment Variables)
+DATABASE_URL=postgresql://user:pass@host/db?sslmode=require   # hosted Postgres — required
+NEXTPY_SECRET_KEY=<random-secret>
+NEXTPY_SECURE_COOKIES=true
+
+# Framework preset: Other (or Python/FastAPI — both serve main.py's app)
+# Build command: npm install && npm run build:tailwind
+# Install command: leave empty (Python deps come from requirements.txt)
+#
+# Do NOT add a vercel.json catch-all rewrite — Vercel's preset already
+# routes every request to main.py's app. A rewrite like
+# {"source": "/(.*)", "destination": "/api/index"} makes every page 404."""
+
     return (
         <div class="flex flex-col xl:flex-row items-start justify-between gap-2 w-full max-w-6xl mx-auto">
             <article class="flex-1 min-w-0 max-w-4xl antialiased text-zinc-300 selection:bg-blue-500/20 selection:text-blue-300 space-y-12 pb-24 pt-6">
@@ -95,6 +108,35 @@ nextpy start --port 5000 --host 0.0.0.0
                             <div class="text-sm font-semibold text-amber-400 mb-2">PaaS</div>
                             <p class="text-sm leading-6 text-zinc-400">Any ASGI host (Render, Railway, Fly.io) works &mdash; set the start command to <code class="text-zinc-200 font-mono text-xs">nextpy start</code>.</p>
                         </div>
+                        <div class="p-5 rounded-xl border border-zinc-800/60 bg-zinc-950/50">
+                            <div class="text-sm font-semibold text-sky-400 mb-2">Vercel (serverless)</div>
+                            <p class="text-sm leading-6 text-zinc-400">Full-stack apps work via the FastAPI preset &mdash; pages, API routes, server actions, and auth. See the serverless section below.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="vercel" class="space-y-6 pt-8 border-t border-zinc-800/50">
+                    <h2 class="text-2xl font-semibold text-white tracking-tight">Vercel (serverless)</h2>
+                    <p class="text-base leading-7 text-zinc-300">
+                        A NextPy app deploys to Vercel as a standard FastAPI function: <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">main.py</code> exposes <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">app</code>, and Vercel's Python preset routes every request to it. Pages, API routes, server actions, uploads, and auth all work &mdash; they are ordinary request/response routes. New projects get the deployment files automatically; for existing projects run <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">nextpy deploy vercel</code> to add them.
+                    </p>
+                    <EnhancedCodeBlock lang="bash" filename="vercel" snippet={vercel_example} />
+                    <div class="space-y-4 mt-4">
+                        <div>
+                            <h3 class="text-lg font-semibold text-white mb-2">Static files are served at the root</h3>
+                            <p class="text-base leading-7 text-zinc-300">
+                                Vercel serves <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">public/</code> at the site root and excludes it from the function bundle &mdash; so <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">public/images/logo.png</code> is available at <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">/images/logo.png</code>, not <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">/static/images/logo.png</code>. NextPy 5.3.1+ serves <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">public/</code> at the root locally too, so root-relative asset paths work in dev and production. Prefer <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">/images/logo.png</code> over <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">/static/...</code> in new projects.
+                            </p>
+                        </div>
+                        <div>
+                            <h3 class="text-lg font-semibold text-white mb-2">Serverless caveats</h3>
+                            <ul class="list-disc pl-6 space-y-2 text-base leading-7 text-zinc-300">
+                                <li><strong class="text-zinc-100">Database</strong> &mdash; SQLite is read-only on serverless filesystems. Set <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">DATABASE_URL</code> to hosted Postgres (Neon, Supabase); SQLAlchemy URLs work as-is.</li>
+                                <li><strong class="text-zinc-100">Uploads</strong> &mdash; local disk is ephemeral. Use Vercel Blob or S3 for persistent file storage.</li>
+                                <li><strong class="text-zinc-100">Realtime</strong> &mdash; WebSockets and SSE are best-effort on serverless. For heavy realtime, deploy the same code to a container host (Render, Railway, Fly.io) with the scaffolded <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">Dockerfile</code>.</li>
+                                <li><strong class="text-zinc-100">Execution limits</strong> &mdash; functions have time limits; move long-running work to a queue or container worker.</li>
+                            </ul>
+                        </div>
                     </div>
                 </div>
 
@@ -105,6 +147,7 @@ nextpy start --port 5000 --host 0.0.0.0
                         <li>Point the database at a managed instance; run migrations before deploy.</li>
                         <li>Run <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">nextpy build</code> so Tailwind scans production classes.</li>
                         <li>Verify <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">/api</code> routes and server actions respond correctly.</li>
+                        <li>On serverless (Vercel): set <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">DATABASE_URL</code> to hosted Postgres, use root-relative paths for <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">public/</code> assets, and avoid catch-all <code class="text-zinc-200 font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">vercel.json</code> rewrites.</li>
                     </ul>
                 </div>
 
@@ -137,6 +180,7 @@ nextpy start --port 5000 --host 0.0.0.0
                         <li><a href="#production-build" class="block pl-4 -ml-px border-l border-transparent hover:text-white hover:border-zinc-500 transition-colors">Production build</a></li>
                         <li><a href="#environment" class="block pl-4 -ml-px border-l border-transparent hover:text-white hover:border-zinc-500 transition-colors">Environment &amp; config</a></li>
                         <li><a href="#platforms" class="block pl-4 -ml-px border-l border-transparent hover:text-white hover:border-zinc-500 transition-colors">Platform options</a></li>
+                        <li><a href="#vercel" class="block pl-4 -ml-px border-l border-transparent hover:text-white hover:border-zinc-500 transition-colors">Vercel (serverless)</a></li>
                         <li><a href="#checklist" class="block pl-4 -ml-px border-l border-transparent hover:text-white hover:border-zinc-500 transition-colors">Pre-deploy checklist</a></li>
                     </ul>
                 </div>

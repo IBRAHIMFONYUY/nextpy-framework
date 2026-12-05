@@ -621,6 +621,37 @@ def _render_if_branch(branch_text: str, context: Dict[str, Any]) -> str:
         return branch_text
 
 
+def _bind_branch_input_attrs(html_str: str, context: Dict[str, Any]) -> str:
+    """Convert ``value={expr}`` / ``checked={expr}`` attr exprs inside a
+    conditional branch's innerHTML into ``data-bind`` two-way bindings.
+
+    Branch innerHTML is produced by string-level ``process_python_logic`` and
+    never reaches the PSX parser, so the parser's ``bind:`` directive handling
+    (which emits ``data-bind="value:expr"``) is bypassed.  Without this, inputs
+    inside ``{{if}}`` blocks render with a literal ``value={input_value}``.
+    """
+    if not html_str or ('value={' not in html_str and 'checked={' not in html_str):
+        return html_str
+    import re as _re
+
+    def _repl(match):
+        attr = match.group(1)
+        expr = match.group(2).strip()
+        if not _re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.\[\]\'"]*', expr):
+            return match.group(0)
+        bind_type = 'checked' if attr == 'checked' else 'value'
+        try:
+            initial = SafeExpressionEngine(context).evaluate(expr)
+        except Exception:
+            initial = ''
+        if bind_type == 'value':
+            return f'data-bind="value:{expr}" value="{html.escape(str(initial))}"'
+        checked_attr = 'checked' if initial else ''
+        return f'data-bind="checked:{expr}" {checked_attr}'.rstrip()
+
+    return _re.sub(r'\b(value|checked)=\{([^{}]+)\}', _repl, html_str)
+
+
 def process_python_logic(psx_str: str, context: Dict[str, Any],
                          substitute_expressions: bool = True) -> str:
     """
@@ -1306,9 +1337,13 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
         try:
             engine = SafeExpressionEngine(enhanced_context)
             
-            # FIX: Render both branches for client-side conditional updates
-            if_result = process_python_logic(if_body, enhanced_context)
-            else_result = process_python_logic(else_body, enhanced_context) if else_body else ''
+            # FIX: Render both branches for client-side conditional updates.
+            # The innerHTML gets substitute_expressions=True so the initial
+            # SSR DOM is fully evaluated (value={input_value} → value="",
+            # {for}/{if} loops rendered).  Client-side swaps re-evaluate from
+            # the raw PSX source kept in data-if-true/data-if-false.
+            if_result = process_python_logic(if_body, enhanced_context, substitute_expressions=True)
+            else_result = process_python_logic(else_body, enhanced_context, substitute_expressions=True) if else_body else ''
             
             cond_result = engine.evaluate(condition)
             
@@ -1319,6 +1354,12 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                     processed_content = else_result
                 else:
                     processed_content = ''
+            
+            # Branch innerHTML never reaches the PSX parser, so single-brace
+            # attr exprs like value={input_value} survive raw.  Convert input
+            # value/checked bindings to data-bind so the hydration engine wires
+            # two-way binding (initial value + state→input + input→state).
+            processed_content = _bind_branch_input_attrs(processed_content, enhanced_context)
             
             # FIX: Wrap conditional content in a span with data attributes for client-side updates
             # Pass PSX source (if_body/else_body) to _render_if_branch so client-side
@@ -1340,7 +1381,17 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
             pos = end_pos
             continue
     
-    # Process all for loops
+    # Process all for loops.  The data-if-true/data-if-false attributes hold
+    # PSX *source* for client-side swapping — they must NOT be expanded here,
+    # otherwise the client receives pre-rendered bubbles with unbound loop
+    # variables (msg) and cannot re-evaluate the list on state change.
+    # Mask those attribute values for the duration of this pass.
+    _if_attr_stash = []
+    def _mask_if_attrs(m):
+        _if_attr_stash.append(m.group(0))
+        return f'__PSX_IFATTR_{len(_if_attr_stash) - 1}__'
+    result = re.sub(r'data-if-(?:true|false)="[^"]*"', _mask_if_attrs, result)
+
     pos = 0
     while True:
         for_match = find_matching_for_block(result, pos)
@@ -1372,7 +1423,14 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
             # If processing fails, skip this for loop
             pos = end_pos
             continue
-    
+
+    # Restore the masked data-if-true/false attribute payloads.
+    if _if_attr_stash:
+        def _restore_if_attrs(m):
+            idx = int(m.group(1))
+            return _if_attr_stash[idx] if idx < len(_if_attr_stash) else m.group(0)
+        result = re.sub(r'__PSX_IFATTR_(\d+)__', _restore_if_attrs, result)
+
     # When called from the AST parser we must NOT eagerly substitute {expr}
     # in text — those need to survive as ExpressionNodes so the renderer can
     # emit reactive data-bind spans. Control-flow bodies above already
@@ -1382,10 +1440,18 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
         result = re.sub(r'\{/\*.*?\*/\}', '', result, flags=re.S)
         return result
 
+    # Protect {expr} placeholders inside data-if-true/false attribute values:
+    # those branches are evaluated client-side on swap, so they must keep
+    # their PSX expressions instead of being baked here.
+    result = re.sub(
+        r'(data-if-(?:true|false)=")(.*?)"',
+        lambda m: m.group(1) + m.group(2).replace('{', '\x00').replace('}', '\x01') + '"',
+        result, flags=re.S)
+
     # Now handle simple expressions with our improved logic
     matches = list(re.finditer(r'\{([^{}]+?)\}', result))
     if not matches:
-        return result
+        return result.replace('\x00', '{').replace('\x01', '}')
 
     # Collect all replacements first
     replacements = []
@@ -1454,7 +1520,10 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
     # Apply all replacements from end to start to avoid position conflicts
     for full_match, replacement in reversed(replacements):
         result = result.replace(full_match, replacement, 1)
-    
+
+    # Restore braces masked inside data-if-true/false attribute values.
+    result = result.replace('\x00', '{').replace('\x01', '}')
+
     return result
 
 

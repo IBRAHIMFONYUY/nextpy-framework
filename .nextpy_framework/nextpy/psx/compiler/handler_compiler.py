@@ -9,7 +9,7 @@ import inspect
 import hashlib
 import re
 from typing import Dict, List, Any, Optional, Tuple, Callable
-from .actions import compile_handler_to_actions, ActionType
+from .actions import compile_handler_to_actions, ActionType, set_compile_constants
 
 _DEBUG = os.environ.get("NEXTPY_DEBUG") == "1"
 
@@ -87,7 +87,14 @@ class HandlerCompiler(ast.NodeVisitor):
         self.state_setter_map.clear()  # FIX: Clear state setter map
         self.clipboard_map.clear()
         self.component_context = component_name
-        
+
+        # Scope resolution: snapshot module constants for handler compilation.
+        # State variable names are excluded so reactive state wins.
+        try:
+            set_compile_constants(func, exclude={'e', 'event', 'props'})
+        except Exception:
+            pass
+
         try:
             # Get the source code
             source = inspect.getsource(func)
@@ -97,7 +104,17 @@ class HandlerCompiler(ast.NodeVisitor):
             
             # Visit the AST to extract handlers
             self.visit(tree)
-            
+
+            # Re-snapshot constants now that state setter names are known so
+            # useState variables are never shadowed by module constants.
+            try:
+                set_compile_constants(
+                    func,
+                    exclude=set(self.state_setter_map.values()) | {'e', 'event', 'props'},
+                )
+            except Exception:
+                pass
+
             # Compile handler assignments (create_onclick, etc.)
             self._compile_handler_assignments()
             

@@ -65,16 +65,20 @@ def LiveExamples(props=None):
     """Live Python application examples with tab switching and interactive previews"""
     props = props or {}
     [active_tab, set_active_tab] = useState("chatbot")
+    [count, setCount]=useState(0)
     [messages, set_messages] = useState([
         ["user", "What is NextPy?"],
         ["bot", "NextPy is a Python-first full-stack framework for building reactive web apps with zero JavaScript."],
     ])
     [input_value, set_input_value] = useState("")
 
+    
+
     chatbot_code = '''from nextpy.psx import component, useState, psx
 
 @component
-def Chatbot():
+def Chatbot(props=None):
+    props = props or {}
     [messages, set_messages] = useState([
         ("user", "What is NextPy?"),
         ("bot", "A Python-first full-stack framework."),
@@ -89,7 +93,7 @@ def Chatbot():
     def clear_chat():
         set_messages([])
 
-    return psx("""
+    return (
         <div class="flex flex-col h-full">
             <button onclick={clear_chat}>Clear</button>
             <div class="flex-1 overflow-y-auto">
@@ -104,7 +108,7 @@ def Chatbot():
                 <button type="submit">Send</button>
             </form>
         </div>
-    """)'''
+    )'''
 
     forms_code = '''from nextpy.psx import component, useState, psx
 
@@ -158,7 +162,7 @@ def Dashboard():
     def refresh():
         set_data([15, 30, 22, 35, 40])
 
-    return psx("""
+    return (
         <div>
             <button onclick={refresh}>Refresh Data</button>
             <div class="chart">
@@ -167,23 +171,24 @@ def Dashboard():
                 }
             </div>
         </div>
-    """)'''
+    )'''
 
     custom_code = '''from nextpy.psx import component, useState, psx
 
 @component
-def CustomApp():
-    [count, set_count] = useState(0)
+def CustomApp(props=None):
+    props or {}
+    [counter, set_count] = useState(0)
 
     def increment():
-        set_count(count + 1)
+        set_count(counter + 1)
 
-    return psx("""
+    return (
         <div>
-            <h1>Count: {count}</h1>
+            <h1>Count: {counter}</h1>
             <button onclick={increment}>Increment</button>
         </div>
-    """)'''
+    )'''
 
     # Tab definitions
     tabs = [
@@ -218,8 +223,17 @@ def CustomApp():
     def handle_input_change(e):
         set_input_value(e.target.value)
 
-    # Current code snippet
-    current_code = code_snippets.get(active_tab, chatbot_code)
+    # Current code snippet — derived ternary chain (client-resolvable) so the
+    # code panel updates live on every tab switch.  The snippet variables are
+    # constant strings registered as derived expressions, so the browser can
+    # resolve them by name.
+    current_code = (
+        chatbot_code if active_tab == "chatbot"
+        else forms_code if active_tab == "forms"
+        else image_gen_code if active_tab == "image_gen"
+        else charts_code if active_tab == "charts"
+        else custom_code
+    )
 
     # Named tab handlers for PSX event binding
     def handle_select_forms(): set_active_tab("forms")
@@ -245,7 +259,7 @@ def CustomApp():
     forms_tab_class = (
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
-        "hover:bg-gray-200 sm:px-4 sm:text-sm bg-white text-gray-900 shadow-sm"
+        "hover: sm:px-4 sm:text-sm bg-black text-white shadow-sm"
         if forms_active else
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
@@ -254,7 +268,7 @@ def CustomApp():
     chatbot_tab_class = (
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
-        "hover:bg-gray-200 sm:px-4 sm:text-sm bg-white text-gray-900 shadow-sm"
+        "hover: sm:px-4 sm:text-sm bg-black text-white shadow-sm"
         if chatbot_active else
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
@@ -263,7 +277,7 @@ def CustomApp():
     image_gen_tab_class = (
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
-        "hover:bg-gray-200 sm:px-4 sm:text-sm bg-white text-gray-900 shadow-sm"
+        "hover: sm:px-4 sm:text-sm bg-black text-white shadow-sm"
         if image_gen_active else
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
@@ -272,7 +286,7 @@ def CustomApp():
     charts_tab_class = (
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
-        "hover:bg-gray-200 sm:px-4 sm:text-sm bg-white text-gray-900 shadow-sm"
+        "hover: sm:px-4 sm:text-sm bg-black text-white shadow-sm"
         if charts_active else
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
@@ -281,7 +295,7 @@ def CustomApp():
     custom_tab_class = (
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
-        "hover:bg-gray-200 sm:px-4 sm:text-sm bg-white text-gray-900 shadow-sm"
+        "hover: sm:px-4 sm:text-sm bg-black text-white shadow-sm"
         if custom_active else
         "relative z-10 inline-flex items-center justify-center rounded-lg "
         "text-xs font-medium transition-all duration-200 px-2 py-2 cursor-pointer "
@@ -289,19 +303,19 @@ def CustomApp():
     )
 
     tab_pill_class = (
-        "absolute top-1 bottom-1 left-[4px] w-[calc(20%_-_7.2px)] bg-white rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
+        "absolute top-1 bottom-1 left-[4px] w-[calc(20%_-_7.2px)] bg-black rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
         if active_tab == "forms"
-        else "absolute top-1 bottom-1 left-[calc(20%_+_4.8px)] w-[calc(20%_-_7.2px)] bg-white rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
+        else "absolute top-1 bottom-1 left-[calc(20%_+_4.8px)] w-[calc(20%_-_7.2px)] bg-black rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
         if active_tab == "chatbot"
-        else "absolute top-1 bottom-1 left-[calc(40%_+_5.6px)] w-[calc(20%_-_7.2px)] bg-white rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
+        else "absolute top-1 bottom-1 left-[calc(40%_+_5.6px)] w-[calc(20%_-_7.2px)] bg-black rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
         if active_tab == "image_gen"
-        else "absolute top-1 bottom-1 left-[calc(60%_+_6.4px)] w-[calc(20%_-_7.2px)] bg-white rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
+        else "absolute top-1 bottom-1 left-[calc(60%_+_6.4px)] w-[calc(20%_-_7.2px)] bg-black rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
         if active_tab == "charts"
-        else "absolute top-1 bottom-1 left-[calc(80%_+_7.2px)] w-[calc(20%_-_7.2px)] bg-white rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
+        else "absolute top-1 bottom-1 left-[calc(80%_+_7.2px)] w-[calc(20%_-_7.2px)] bg-black rounded-lg shadow-sm transition-all duration-300 ease-out pointer-events-none"
     )
 
     return psx(f"""
-        <section aria-label="Live Python application examples" class="w-full bg-white py-24">
+        <section aria-label="Live Python application examples" class="w-full bg-white py-2">
             <div class="editorial-container mx-auto w-full max-w-[73.5rem] px-6 pb-12 sm:pb-16">
                 <p class="mb-5 text-center text-sm text-gray-500">Try a live app. Read the Python.</p>
                 <div class="relative flex w-full min-w-0 flex-col">
@@ -319,16 +333,16 @@ def CustomApp():
 
                         <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
                             <div class="flex min-h-0 w-full items-center justify-center overflow-y-auto bg-gray-50 p-4 sm:p-8 lg:w-1/2 lg:border-r lg:border-gray-200 lg:p-10">
-                                <div class="flex flex-col gap-4 p-6 rounded-xl bg-white w-full h-full max-h-[30rem] shadow-sm border border-gray-200">
+                                <div class="flex flex-col gap-4 p-6 rounded-xl bg-white w-full h-full min-h-0 max-h-[30rem] shadow-sm border border-gray-200 overflow-y-auto">
                                     {{if active_tab == "chatbot":
-                                        <div class="flex flex-col h-full">
-                                            <div class="flex flex-row justify-end w-full mb-4">
+                                        <div class="flex flex-col h-full min-h-0">
+                                            <div class="flex flex-row justify-end w-full mb-4 shrink-0">
                                                 <button onclick="handle_clear_chat" class="inline-flex items-center justify-center whitespace-nowrap text-sm font-medium transition-colors cursor-pointer box-border px-2 h-8 rounded-md gap-2 bg-gray-100 hover:bg-gray-200 shrink-0">
                                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M19.5 5.5L18.8803 15.5251C18.7219 18.0864 18.6428 19.3671 18.0008 20.2879C17.6833 20.7431 17.2747 21.1273 16.8007 21.416C15.8421 22 14.559 22 11.9927 22C9.42312 22 8.1383 22 7.17905 21.4149C6.7048 21.1257 6.296 20.7408 5.97868 20.2848C5.33688 19.3626 5.25945 18.0801 5.10461 15.5152L4.5 5.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M3 5.5H21M16.0557 5.5L15.3731 4.09173C14.9196 3.15626 14.6928 2.68852 14.3017 2.39681C14.215 2.3321 14.1231 2.27454 14.027 2.2247C13.5939 2 13.0741 2 12.0345 2C10.9688 2 10.436 2 9.99568 2.23412C9.8981 2.28601 9.80498 2.3459 9.71729 2.41317C9.32164 2.7167 9.10063 3.20155 8.65861 4.17126L8.05292 5.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M9.5 16.5L9.5 10.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M14.5 16.5L14.5 10.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
                                                 </button>
                                             </div>
-                                            <div class="flex flex-1 min-h-0 w-full overflow-y-auto">
-                                                <div class="flex flex-col gap-2 w-full">
+                                            <div class="flex flex-1 min-h-0 w-full overscroll-contain">
+                                                <div class="flex flex-col gap-2 w-full min-h-0">
                                                     {{for msg in messages:
                                                         <div class={{"rounded-[10px] px-3 py-2 border max-w-[80%] " + ("bg-gray-100 border-gray-200 ml-[20%] self-end" if msg[0] == "user" else "bg-blue-50 border-blue-200 mr-[20%] self-start")}}>
                                                             <p class="text-sm leading-6 font-medium text-gray-900">{{msg[1]}}</p>
@@ -336,7 +350,7 @@ def CustomApp():
                                                     }}
                                                 </div>
                                             </div>
-                                            <form onsubmit="handle_send_message" class="flex flex-row gap-2 w-full items-center mt-4">
+                                            <form onsubmit="handle_send_message" class="flex flex-row gap-2 w-full items-center mt-4 shrink-0">
                                                 <div class="flex-1 min-w-0">
                                                     <input value={{input_value}} oninput="handle_input_change" placeholder="Ask me anything" class="outline-none bg-transparent text-gray-900 placeholder:text-gray-400 text-sm leading-normal w-full px-2.5 h-9 rounded-md border border-gray-300 focus-within:border-blue-500" type="text" />
                                                 </div>
@@ -381,15 +395,30 @@ def CustomApp():
                                     }}
                                     {{if active_tab == "custom":
                                         <div class="flex flex-col gap-4 p-6 items-center justify-center h-full">
-                                            <h1 class="text-4xl font-bold text-gray-900">0</h1>
-                                            <button class="px-6 py-3 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">Increment</button>
+                                            <h1 class="text-4xl font-bold text-gray-900">{{count}}</h1>
+                                            <button onclick={{lambda e: setCount(count + 1)}} class="px-6 py-3 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700">Increment</button>
                                         </div>
                                     }}
                                 </div>
                             </div>
 
                             <div aria-label="Python source for the selected example" class="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring group/code relative flex h-80 min-h-0 w-full overflow-auto border-t border-gray-200 bg-white lg:h-auto lg:w-1/2 lg:border-t-0 scroll-mask-y scroll-mask-x [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent]" role="region" tabindex="0">
-                                <EnhancedCodeBlock snippet={{current_code}} lang="python" filename="example.py" />
+                                <div class="my-6 overflow-auto rounded-2xl border border-zinc-800/70 bg-[#0a0a0c] font-sans shadow-[0_8px_30px_rgb(0,0,0,0.35)] antialiased group ring-1 ring-white/[0.03]">
+                                    <div class="flex items-center justify-between pl-4 pr-3 py-2.5 border-b border-zinc-800/60 bg-gradient-to-b from-zinc-900/70 to-zinc-900/30 select-none">
+                                        <div class="flex items-center gap-3.5 min-w-0">
+                                            <div class="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+                                                <span class="w-3 h-3 rounded-full bg-[#ff5f57] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.3)]"></span>
+                                                <span class="w-3 h-3 rounded-full bg-[#febc2e] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.3)]"></span>
+                                                <span class="w-3 h-3 rounded-full bg-[#28c840] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.3)]"></span>
+                                            </div>
+                                            <div class="flex items-center gap-2.5 min-w-0">
+                                                <span class="text-xs font-mono font-medium text-zinc-300/90 select-none tracking-tight truncate max-w-[280px] inline-block align-bottom">example.py</span>
+                                                <span class="shrink-0 px-1.5 py-0.5 text-[10px] font-mono font-semibold tracking-wider text-zinc-500 uppercase bg-zinc-900/80 rounded-md border border-zinc-800/80">PYTHON</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <code data-live-code class="block p-5 overflow-x-auto text-[13px] leading-[1.7] text-zinc-200 scrollbar-thin bg-[#0a0a0c] selection:bg-blue-500/25 selection:text-blue-100 language-python font-mono whitespace-pre">{{current_code}}</code>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -422,7 +451,7 @@ def Page(props=None):
         "    return (\n"
         "        <div>\n"
         "            <h1>{count}</h1>\n"
-        "            <button onClick={increment}>\n"
+        "            <button onclick={increment}>\n"
         "                Increment\n"
         "            </button>\n"
         "        </div>\n"
@@ -497,9 +526,9 @@ def Page(props=None):
             </section>
 
             {/* Live Examples */}
-            <section class="py-24 ">
+            
                 <LiveExamples />
-            <section/>
+            
 
             {/* Capabilities */}
             <section class="py-24 bg-gray-50">

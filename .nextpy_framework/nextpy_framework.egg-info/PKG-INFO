@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: nextpy-framework
-Version: 5.1.4
+Version: 5.3.2
 Summary: The Python Web Framework introducing file-based routing, SSR, and SSG and more
 Author: RahimStudios
 License: MIT
 Project-URL: Homepage, https://github.com/RahimStudios/nextpy-framework
 Project-URL: Documentation, https://nextpy-framework.readthedocs.io
 Project-URL: Repository, https://github.com/RahimStudios/nextpy-framework
-Keywords: web framework,nextjs,fastapi,ssr,ssg,file-based routing,htmx,jinja2
+Keywords: web framework,nextjs,fastapi,ssr,ssg,isr,streaming,file-based routing,websockets,server actions,orm,production,htmx,jinja2
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -36,6 +36,7 @@ Requires-Dist: pyjwt>=2.8.0
 Provides-Extra: dev
 Requires-Dist: pytest>=7.0; extra == "dev"
 Requires-Dist: pytest-asyncio>=0.21.0; extra == "dev"
+Requires-Dist: pytest-cov>=4.0; extra == "dev"
 Requires-Dist: black>=23.0; extra == "dev"
 Requires-Dist: mypy>=1.0; extra == "dev"
 Dynamic: license-file
@@ -54,12 +55,14 @@ Dynamic: license-file
 ![Python](https://img.shields.io/pypi/pyversions/nextpy-framework)
 ![License](https://img.shields.io/github/license/RahimStudios/nextpy-framework)
 ![Stars](https://img.shields.io/github/stars/RahimStudios/nextpy-framework)
-
-
+![Status](https://img.shields.io/badge/status-production--ready-brightgreen)
+![Version](https://img.shields.io/badge/version-5.3.2-blue)
 
 
 
 Build modern web applications using Python, PSX, file-based routing, server-side rendering, static generation, React-style hooks, and integrated AI development tools.
+
+**NextPy v5 is production-grade**: SSR/SSG/ISR rendering, streaming SSR, selective hydration, server actions, built-in authentication, admin panel, ORM, background tasks, WebSocket real-time, middleware, plugins, security hardening, and a fully documented API — all in a single Python package with no Node.js toolchain required.
 
 [Documentation](https://nextpy.dev) •
 [Examples](https://nextpy.dev/examples) •
@@ -77,13 +80,20 @@ Build modern web applications using Python, PSX, file-based routing, server-side
 
 NextPy is a Python-first full-stack framework inspired by the developer experience of Next.js while introducing powerful innovations such as:
 
-* PSX (Python Syntax Extension)
-* File-based routing
-* Server-side rendering (SSR)
-* Static site generation (SSG)
-* API routes
-* React-style hooks in Python
-* Built-in AI coding assistant
+* PSX (Python Syntax Extension) — JSX-style components written in pure Python
+* File-based routing with layouts, loading, error, and not-found boundaries
+* Server-side rendering (SSR), static generation (SSG), incremental static regeneration (ISR), and streaming SSR
+* Selective hydration with fine-grained signals and `requestAnimationFrame` batching
+* React-style hooks in Python (useState, useEffect, useReducer, useRef, useContext + Provider, and 15+ custom hooks)
+* Server Actions for type-safe client→server calls
+* Built-in authentication (JWT + sessions), role guards, and password hashing
+* Auto-generated admin panel for SQLAlchemy models
+* ORM with models, sessions, pagination, and query helpers
+* Background task queues with retries
+* WebSocket real-time channels and server-driven state sync
+* Middleware stack: CSRF origin checks, rate limiting, caching, security headers
+* Plugin system for the compilation pipeline
+* Production CLI: `nextpy dev`, `build`, `start`, `export`, `deploy`, `createsuperuser`, `routes`
 * Modern CLI tooling
 * Enterprise-ready architecture
 
@@ -107,6 +117,17 @@ Visit:
 http://localhost:8000
 ```
 
+### Deploy Anywhere
+
+Every project created with `nextpy create` ships with deployment targets built in — no extra setup:
+
+* **Vercel (serverless, full-stack)** — pages, API routes, server actions, and auth run as a standard FastAPI function. Set `DATABASE_URL` to hosted Postgres and deploy from Git.
+* **Docker / containers** — a ready-made `Dockerfile` + `.dockerignore` for Railway, Render, Fly.io, ECS, or any container host.
+* **Static export** — `nextpy export` emits the `out/` directory for CDN hosting (SSG pages only).
+* **VPS / bare server** — `nextpy start` behind Nginx or Caddy.
+
+For projects created before deployment support was added, run `nextpy deploy vercel` inside the project to generate the Vercel entry point (`api/index.py`), `Dockerfile`, and `DEPLOYMENT.md` with step-by-step instructions.
+
 ---
 
 ## Why NextPy?
@@ -129,17 +150,12 @@ from nextpy.psx import component, useState
 
 @component
 def Home(props=None):
-    props = props or {}
     [count, setCount] = useState(0)
-
-    def handle_increment(e):
-        setCount(count + 1)
 
     return (
         <div>
             <h1>Welcome to NextPy</h1>
-
-            <button onclick={handle_increment}>
+            <button onclick={lambda e: setCount(count + 1)}>
                 Count: {count}
             </button>
         </div>
@@ -150,10 +166,12 @@ default = Home
 
 ---
 
-## Sever Side action
+## Server Action
+
+Define a server action (runs on the server, callable from any PSX component):
 
 ```python
-# Define a server action
+# pages/actions/todos.py
 from nextpy.server_actions import server_action
 
 @server_action()
@@ -164,121 +182,84 @@ async def create_todo(title: str, session=None):
     return {"id": todo.id, "title": title}
 ```
 
-And call it from client PSX:
+Call it from client PSX with `callServerAction`:
 
 ```python
-
-from nextpy.psx import component
-from nextpy.db import Todo, get_session
-from nextpy import fetch_api
-
+from nextpy.psx import component, callServerAction
 
 @component
-def TodoPage(props=None):
-    props = props or {}
-    todos = props.get("todos", [])
-    
-    return (
-        <main data-nextpy-crud="todo" class="min-h-screen px-4 py-12 bg-slate-100 text-slate-900">
-            <section class="max-w-2xl p-6 mx-auto bg-white shadow-sm rounded-xl">
-                <div class="flex items-center justify-between mb-6">
-                    <div>
-                        <p class="text-sm font-semibold tracking-wide text-blue-600 uppercase">NextPy</p>
-                        <h1 class="text-3xl font-bold">Shared Todos</h1>
-                    </div>
-                    <span data-nextpy-status class="text-sm text-slate-500">Connecting...</span>
-                </div>
-                <form data-nextpy-action="create" class="flex gap-2 mb-6">
-                    <input data-nextpy-field="title" required maxlength="255" placeholder="What needs doing?" class="flex-1 min-w-0 px-3 py-2 border rounded-lg border-slate-300 focus:border-blue-500 focus:outline-none" />
-                    <button type="submit" class="px-4 py-2 font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700">Add</button>
-                </form>
-                <p data-nextpy-error class="hidden p-3 mb-4 text-sm text-red-700 rounded-lg bg-red-50"></p>
-                <ul data-nextpy-list class="space-y-2">
-                    {for todo in todos:
-                        <li data-nextpy-item={todo["id"]} class="flex items-center gap-3 p-3 border rounded-lg border-slate-200">
-                            <input data-nextpy-toggle={todo["id"]} type="checkbox" checked={todo["completed"]} aria-label="Complete todo" />
-                            <span class={"min-w-0 flex-1 " + ("text-slate-400 line-through" if todo["completed"] else "")}>{todo["title"]}</span>
-                            <button data-nextpy-delete={todo["id"]} type="button" class="text-sm font-semibold text-red-600">Delete</button>
-                        </li>
-                    }
-                </ul>
-            </section>
-        </main>
-    )
+def TodoForm(props=None):
+    def handle_add(e):
+        callServerAction("create_todo", {"title": "Buy milk"})
 
-
-def getServerSideProps(context):
-    with get_session() as db:
-        todos = db.query(Todo).order_by(Todo.created_at.desc()).limit(10).all()
-        
-        return {
-            "props": {
-                "title": "NextPy Full-Stack Demo",
-                "description": "Enhanced client-server communication with server actions and real-time sync",
-                "todos": [
-                    {
-                        "id": todo.id,
-                        "title": todo.title,
-                        "completed": todo.completed,
-                        "created_at": todo.created_at.isoformat() if todo.created_at else None
-                    }
-                    for todo in todos
-                ]
-            }
-        }
-
-
-default = TodoPage
+    return <button onclick={handle_add}>Add todo</button>
 ```
+
+---
+
+## API Route
+
+REST endpoints are plain Python files under `pages/api/` — export `get`/`post`/etc. functions:
+
+```python
+# pages/api/hello.py
+from fastapi import Request
+
+async def get(request: Request):
+    """GET /api/hello"""
+    return {"message": "Hello from NextPy!"}
+
+async def post(request: Request):
+    """POST /api/hello"""
+    data = await request.json()
+    return {"received": data}
+```
+
+Available at `GET /api/hello` and `POST /api/hello`.
+
+---
 
 
 ### Full-Stack by Default
 
-* Frontend with PSX components
+* Frontend with PSX components and selective hydration
 * Backend with FastAPI
 * Server Actions for client-server communication
-* API Routes with automatic routing
-* Database Integration with SQLAlchemy
+* API Routes with automatic routing (`/api` prefix + file-based routes)
+* Database Integration with SQLAlchemy ORM
 * State Synchronization with WebSocket support
-* Authentication & Authorization
-* Real-time updates
+* Authentication & Authorization (JWT, sessions, role guards)
+* Real-time updates via channels and state sync
+* Auto-generated admin CRUD panel
+* Background jobs, caching, rate limiting, and security middleware
 * Everything in one framework
 
 ---
 
-## Full-Stack Capabilities
+## Production Readiness
 
-NextPy v5.0 provides enhanced full-stack features:
+NextPy v5 is built for production deployments:
 
-- **Server Actions**: Direct client-to-server function calls
-- **State Synchronization**: Real-time state management
-- **Type-Safe APIs**: Automatic validation and type checking
-- **WebSocket Integration**: Built-in real-time updates
-- **Database-Backed State**: Persistent state management
+- **Rendering**: SSR, SSG, ISR with stale-while-revalidate, streaming SSR, and SPA fragment navigation
+- **Security**: automatic security headers (CSP, X-Frame-Options, Referrer-Policy), CSRF origin validation, rate limiting, input sanitization, and debug-gated error pages
+- **Reliability**: bounded caches, connection cleanup, graceful websocket disconnects, and startup warnings for default secrets
+- **Operations**: `nextpy build`/`start`/`export`/`deploy`, ASGI entry point (`main:app`), health endpoints, and environment-based configuration
+- **Deployment**: Vercel serverless (FastAPI preset), Docker containers, static export, and VPS — deployment files scaffolded by `nextpy create` and `nextpy deploy vercel`
+- **Quality**: 110-test suite covering routing, rendering, hydration, server actions, websockets, and utilities
 
-
-[Read the Full-Stack Guide](FULLSTACK_GUIDE.md)
+See the [deployment guide](http://localhost:5000/documentation/howto/deployment) and [middleware guide](http://localhost:5000/documentation/howto/middleware-guide) for production details.
 
 
 
 ## Documentation
 
-Visit the official documentation:
+Full documentation ships with the framework — run `nextpy dev` and visit `/documentation`, or browse the source at `pages/documentation/`:
 
-https://nextpy.dev/docs
-
-Documentation includes:
-
-* Getting Started
-* Routing
-* PSX
-* Components
-* Hooks
-* Data Fetching
-* API Routes
-* Deployment
-* AI Assistant
-* CLI Reference
+* Tutorials — first app, todo app, blog, AI chat, dashboard
+* Getting Started — installation, project structure, layouts/pages, linking, data fetching, error handling, styling, route handlers
+* How-to Guides — auth, database, API, state, forms, background tasks, real-time, admin panel, middleware, plugins, streaming, debugging, testing, deployment
+* Core Concepts — architecture, PSX internals, routing engine, rendering, state model, compilation, security, comparisons
+* API Reference — CLI, config, components, PSX API, hooks, events, server actions, auth, state sync, utils, security, caching
 
 ---
 

@@ -11,37 +11,30 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        python-version: ['3.11', '3.12', '3.13']
 
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-    
-    - name: Install Node.js dependencies
-      run: |
-        curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-        sudo apt-get install -y nodejs
-        npm install -g tailwindcss
-    
+
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -e .
-        pip install pytest pytest-asyncio pytest-cov fastapi uvicorn
-    
+        pip install -e ".[dev]"
+
     - name: Lint with flake8
       run: |
         pip install flake8
         flake8 .nextpy_framework/nextpy --count --select=E9,F63,F7,F82 --show-source --statistics
-    
+
     - name: Run tests
       run: |
-        pytest .nextpy_framework/tests/ --cov=nextpy --cov-report=term-missing || echo "Tests completed"
-    
+        pytest .nextpy_framework/nextpy/tests/ -q --cov=nextpy --cov-report=xml --cov-report=term-missing
+
     - name: Upload coverage
       uses: codecov/codecov-action@v4
       with:

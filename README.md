@@ -13,7 +13,7 @@
 ![License](https://img.shields.io/github/license/RahimStudios/nextpy-framework)
 ![Stars](https://img.shields.io/github/stars/RahimStudios/nextpy-framework)
 ![Status](https://img.shields.io/badge/status-production--ready-brightgreen)
-![Version](https://img.shields.io/badge/version-5.2.0-blue)
+![Version](https://img.shields.io/badge/version-5.3.2-blue)
 
 
 
@@ -50,7 +50,7 @@ NextPy is a Python-first full-stack framework inspired by the developer experien
 * WebSocket real-time channels and server-driven state sync
 * Middleware stack: CSRF origin checks, rate limiting, caching, security headers
 * Plugin system for the compilation pipeline
-* Production CLI: `nextpy dev`, `build`, `start`, `export`, `createsuperuser`, `routes`
+* Production CLI: `nextpy dev`, `build`, `start`, `export`, `deploy`, `createsuperuser`, `routes`
 * Modern CLI tooling
 * Enterprise-ready architecture
 
@@ -74,6 +74,17 @@ Visit:
 http://localhost:8000
 ```
 
+### Deploy Anywhere
+
+Every project created with `nextpy create` ships with deployment targets built in — no extra setup:
+
+* **Vercel (serverless, full-stack)** — pages, API routes, server actions, and auth run as a standard FastAPI function. Set `DATABASE_URL` to hosted Postgres and deploy from Git.
+* **Docker / containers** — a ready-made `Dockerfile` + `.dockerignore` for Railway, Render, Fly.io, ECS, or any container host.
+* **Static export** — `nextpy export` emits the `out/` directory for CDN hosting (SSG pages only).
+* **VPS / bare server** — `nextpy start` behind Nginx or Caddy.
+
+For projects created before deployment support was added, run `nextpy deploy vercel` inside the project to generate the Vercel entry point (`api/index.py`), `Dockerfile`, and `DEPLOYMENT.md` with step-by-step instructions.
+
 ---
 
 ## Why NextPy?
@@ -92,11 +103,10 @@ Write component-based user interfaces using NextPy's Python Syntax Extension.
 ## Example psx 
 
 ```python
-from nextpy.psx import component, useState
+from nextpy.psx import interactive_component, useState
 
-@component
+@interactive_component
 def Home(props=None):
-    props = props or {}
     [count, setCount] = useState(0)
 
     def handle_increment(e):
@@ -105,7 +115,6 @@ def Home(props=None):
     return (
         <div>
             <h1>Welcome to NextPy</h1>
-
             <button onclick={handle_increment}>
                 Count: {count}
             </button>
@@ -113,89 +122,6 @@ def Home(props=None):
     )
 
 default = Home
-```
-
----
-
-## Sever Side action
-
-```python
-# Define a server action
-from nextpy.server_actions import server_action
-
-@server_action()
-async def create_todo(title: str, session=None):
-    todo = Todo(title=title, completed=False)
-    session.add(todo)
-    session.commit()
-    return {"id": todo.id, "title": title}
-```
-
-And call it from client PSX:
-
-```python
-
-from nextpy.psx import component
-from nextpy.db import Todo, get_session
-from nextpy import fetch_api
-
-
-@component
-def TodoPage(props=None):
-    props = props or {}
-    todos = props.get("todos", [])
-    
-    return (
-        <main data-nextpy-crud="todo" class="min-h-screen px-4 py-12 bg-slate-100 text-slate-900">
-            <section class="max-w-2xl p-6 mx-auto bg-white shadow-sm rounded-xl">
-                <div class="flex items-center justify-between mb-6">
-                    <div>
-                        <p class="text-sm font-semibold tracking-wide text-blue-600 uppercase">NextPy</p>
-                        <h1 class="text-3xl font-bold">Shared Todos</h1>
-                    </div>
-                    <span data-nextpy-status class="text-sm text-slate-500">Connecting...</span>
-                </div>
-                <form data-nextpy-action="create" class="flex gap-2 mb-6">
-                    <input data-nextpy-field="title" required maxlength="255" placeholder="What needs doing?" class="flex-1 min-w-0 px-3 py-2 border rounded-lg border-slate-300 focus:border-blue-500 focus:outline-none" />
-                    <button type="submit" class="px-4 py-2 font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700">Add</button>
-                </form>
-                <p data-nextpy-error class="hidden p-3 mb-4 text-sm text-red-700 rounded-lg bg-red-50"></p>
-                <ul data-nextpy-list class="space-y-2">
-                    {for todo in todos:
-                        <li data-nextpy-item={todo["id"]} class="flex items-center gap-3 p-3 border rounded-lg border-slate-200">
-                            <input data-nextpy-toggle={todo["id"]} type="checkbox" checked={todo["completed"]} aria-label="Complete todo" />
-                            <span class={"min-w-0 flex-1 " + ("text-slate-400 line-through" if todo["completed"] else "")}>{todo["title"]}</span>
-                            <button data-nextpy-delete={todo["id"]} type="button" class="text-sm font-semibold text-red-600">Delete</button>
-                        </li>
-                    }
-                </ul>
-            </section>
-        </main>
-    )
-
-
-def getServerSideProps(context):
-    with get_session() as db:
-        todos = db.query(Todo).order_by(Todo.created_at.desc()).limit(10).all()
-        
-        return {
-            "props": {
-                "title": "NextPy Full-Stack Demo",
-                "description": "Enhanced client-server communication with server actions and real-time sync",
-                "todos": [
-                    {
-                        "id": todo.id,
-                        "title": todo.title,
-                        "completed": todo.completed,
-                        "created_at": todo.created_at.isoformat() if todo.created_at else None
-                    }
-                    for todo in todos
-                ]
-            }
-        }
-
-
-default = TodoPage
 ```
 
 
@@ -222,7 +148,8 @@ NextPy v5 is built for production deployments:
 - **Rendering**: SSR, SSG, ISR with stale-while-revalidate, streaming SSR, and SPA fragment navigation
 - **Security**: automatic security headers (CSP, X-Frame-Options, Referrer-Policy), CSRF origin validation, rate limiting, input sanitization, and debug-gated error pages
 - **Reliability**: bounded caches, connection cleanup, graceful websocket disconnects, and startup warnings for default secrets
-- **Operations**: `nextpy build`/`start`/`export`, ASGI entry point (`main:app`), health endpoints, and environment-based configuration
+- **Operations**: `nextpy build`/`start`/`export`/`deploy`, ASGI entry point (`main:app`), health endpoints, and environment-based configuration
+- **Deployment**: Vercel serverless (FastAPI preset), Docker containers, static export, and VPS — deployment files scaffolded by `nextpy create` and `nextpy deploy vercel`
 - **Quality**: 110-test suite covering routing, rendering, hydration, server actions, websockets, and utilities
 
 See the [deployment guide](http://localhost:5000/documentation/howto/deployment) and [middleware guide](http://localhost:5000/documentation/howto/middleware-guide) for production details.

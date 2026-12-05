@@ -275,8 +275,17 @@ COOKIE_NAME = "nextpy_session"
 COOKIE_MAX_AGE = 86400  # 24 hours
 
 
-def set_session_cookie(response: Response, user_id: int, secure: bool = False) -> str:
+def _secure_cookies_default() -> bool:
+    """Resolve the Secure flag: NEXTPY_SECURE_COOKIES=true forces it on
+    (required behind HTTPS in production); defaults to off for local dev."""
+    import os
+    return os.getenv("NEXTPY_SECURE_COOKIES", "false").lower() in {"1", "true", "yes", "on"}
+
+
+def set_session_cookie(response: Response, user_id: int, secure: Optional[bool] = None) -> str:
     """Create a session and set it as an HTTP cookie on *response*."""
+    if secure is None:
+        secure = _secure_cookies_default()
     session_id = create_session(user_id)
     response.set_cookie(
         COOKIE_NAME,
@@ -304,7 +313,9 @@ def get_user_id_from_request(request: Request) -> Optional[int]:
     return sess.get("user_id")
 
 
-def clear_session_cookie(response: Response, session_id: str, secure: bool = False) -> None:
+def clear_session_cookie(response: Response, session_id: str, secure: Optional[bool] = None) -> None:
     """Delete the session cookie and the server-side session."""
+    if secure is None:
+        secure = _secure_cookies_default()
     delete_session(session_id)
     response.delete_cookie(COOKIE_NAME, path="/", secure=secure, samesite="lax")

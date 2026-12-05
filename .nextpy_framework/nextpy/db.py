@@ -31,21 +31,22 @@ class DatabaseConfig:
         print(f"🔍 Database URL from config: {self.database_url}")
         # For SQLite, ensure we have the correct format with three slashes
         if self.database_url.startswith("sqlite://"):
-            # Remove any extra slashes to ensure proper format
-            # sqlite:///path -> sqlite:///path (three slashes for absolute path)
-            # sqlite://path -> sqlite:///path (add missing slash)
-            # sqlite:////path -> sqlite:///path (remove extra slash)
-            parts = self.database_url.split("://", 1)
-            if len(parts) == 2:
-                scheme, path = parts
-                # Normalize the path to have exactly the right number of slashes
-                if path.startswith("/"):
-                    # Absolute path - ensure three slashes after sqlite:
-                    path = path.lstrip("/")
-                    self.database_url = f"{scheme}:///{path}"
-                else:
-                    # Relative path - use sqlite:///./path format
-                    self.database_url = f"{scheme}:///./{path}"
+            # SQLAlchemy SQLite URL rules:
+            #   sqlite:////abs/path.db  -> absolute path (4 slashes)
+            #   sqlite:///rel/path.db   -> relative path (3 slashes)
+            #   sqlite:///:memory:      -> in-memory database
+            rest = self.database_url[len("sqlite://"):]
+            if rest.lstrip("/") == ":memory:":
+                self.database_url = "sqlite:///:memory:"
+            elif rest.startswith("//"):
+                # Already a valid absolute-path URL (sqlite:////abs/path).
+                pass
+            elif rest.startswith("/"):
+                # sqlite:///./rel or sqlite:///rel — relative path.
+                self.database_url = f"sqlite:///{rest.lstrip('/')}"
+            else:
+                # sqlite://rel — add the missing slash.
+                self.database_url = f"sqlite:///{rest}"
         # Debug: print the final URL
         print(f"✅ Normalized Database URL: {self.database_url}")
         # Validate URL format for common database types
@@ -122,8 +123,13 @@ class Database:
         return self.SessionLocal()
     
     def create_tables(self):
-        """Create all tables"""
+        """Create all tables, then apply pending migrations."""
         Base.metadata.create_all(self.engine)
+        try:
+            from .migrations import run_migrations
+            run_migrations(self.engine)
+        except Exception as e:
+            print(f"⚠️  Migration check failed: {e}")
     
     def drop_tables(self):
         """Drop all tables (development only)"""

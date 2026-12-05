@@ -705,6 +705,57 @@ def flushdb(username: str, password: str, yes: bool):
     click.echo(click.style("\n  Database flushed and tables recreated.", fg="green", bold=True))
 
 
+@cli.group()
+def migrate():
+    """Manage database migrations (./migrations/NNNN_name.py files)."""
+
+
+@migrate.command("status")
+def migrate_status():
+    """Show applied and pending migrations."""
+    db = _init_project_db()
+    from nextpy.migrations import migration_status
+    status = migration_status(db.engine)
+    click.echo(f"Applied: {', '.join(status['applied']) or '(none)'}")
+    click.echo(f"Pending: {', '.join(status['pending']) or '(none)'}")
+
+
+@migrate.command("new")
+@click.argument("name")
+def migrate_new(name: str):
+    """Scaffold a new migration file."""
+    from nextpy.migrations import scaffold_migration
+    path = scaffold_migration(name)
+    click.echo(click.style(f"Created {path}", fg="green"))
+
+
+@migrate.command("rollback")
+@click.option("--yes", is_flag=True, help="Skip confirmation")
+def migrate_rollback(yes: bool):
+    """Roll back the most recently applied migration."""
+    if not yes:
+        click.confirm("Roll back the latest migration?", abort=True)
+    db = _init_project_db()
+    from nextpy.migrations import rollback
+    version = rollback(db.engine)
+    if version:
+        click.echo(click.style(f"Rolled back {version}", fg="yellow"))
+    else:
+        click.echo("No migrations applied.")
+
+
+@cli.command("migrate-up")
+def migrate_up():
+    """Apply all pending migrations."""
+    db = _init_project_db()
+    from nextpy.migrations import run_migrations
+    applied = run_migrations(db.engine)
+    if applied:
+        click.echo(click.style(f"Applied: {', '.join(applied)}", fg="green"))
+    else:
+        click.echo("No pending migrations.")
+
+
 @cli.command()
 @click.argument("name")
 @click.option("--psx/--no-psx", default=True, help="Create with PSX (True JSX) support")
@@ -944,6 +995,58 @@ def routes():
 
     except Exception as e:
         click.echo(click.style(f"  ❌ Error scanning routes: {str(e)}", fg="red"))
+
+
+@cli.group()
+def deploy():
+    """Add deployment targets to an existing NextPy project"""
+    pass
+
+
+@deploy.command("vercel")
+def deploy_vercel():
+    """Add Vercel (serverless) deployment support to the current project.
+
+    Writes api/index.py (serverless entry), Dockerfile, .dockerignore and
+    DEPLOYMENT.md, then prints the remaining manual steps (env vars, git push,
+    Vercel import). Safe to re-run — files are overwritten.
+    """
+    project_dir = Path.cwd()
+    if not (project_dir / "main.py").exists():
+        click.echo(
+            click.style(
+                "  ❌ No main.py found in the current directory.\n"
+                "     Run this inside a NextPy project root.",
+                fg="red",
+            )
+        )
+        raise SystemExit(1)
+
+    click.echo(click.style("\n  NextPy → Vercel setup", fg="cyan", bold=True))
+    click.echo(click.style("  ======================\n", fg="cyan"))
+
+    _write_deployment_files(project_dir)
+
+    click.echo()
+    click.echo(click.style("  Next steps:", fg="green", bold=True))
+    click.echo("    1. Commit and push the project to GitHub.")
+    click.echo("    2. Import the repo in Vercel (vercel.com/new).")
+    click.echo("    3. Framework preset: Other. Build command:")
+    click.echo("         npm install && npm run build:tailwind")
+    click.echo("       Install command: leave empty.")
+    click.echo("    4. Set environment variables:")
+    click.echo("         DATABASE_URL=postgresql://user:pass@host/db  (hosted Postgres)")
+    click.echo("         NEXTPY_SECRET_KEY=<random-secret>")
+    click.echo("         NEXTPY_SECURE_COOKIES=true")
+    click.echo("    5. Deploy. Do NOT add a catch-all vercel.json rewrite —")
+    click.echo("       Vercel's preset already routes every request to main.py.")
+    click.echo()
+    click.echo(
+        click.style(
+            "  See DEPLOYMENT.md for details and troubleshooting.", fg="cyan"
+        )
+    )
+    click.echo()
 
 
 @cli.command()
@@ -1342,6 +1445,146 @@ def _ensure_project_structure():
 
     for dir_path in dirs:
         Path(dir_path).mkdir(parents=True, exist_ok=True)
+
+
+def _write_deployment_files(project_dir: Path):
+    """Write deployment targets (Vercel entry, Dockerfile, DEPLOYMENT.md).
+
+    Used by ``nextpy create`` for new projects and by ``nextpy deploy`` to add
+    deployment support to existing projects.
+    """
+    # --- Deployment targets -------------------------------------------------
+    # Vercel serverless entry: exposes the same FastAPI app as main.py.
+    (project_dir / "api").mkdir(exist_ok=True)
+    (project_dir / "api" / "index.py").write_text('''"""Vercel serverless entry point.
+
+Vercel's Python runtime serves ASGI apps (FastAPI/Starlette) directly.
+This module simply re-exports the app built in ``main.py`` so every route —
+pages, API routes, server actions, uploads, SSE — works on Vercel.
+
+Notes for serverless deployments:
+  * Set DATABASE_URL to a hosted Postgres (SQLite does not persist).
+  * File uploads land on ephemeral disk — use Vercel Blob / S3 in production.
+  * Build Tailwind before deploying: ``npm install && npm run build:tailwind``.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+# Make the project root importable regardless of the function's cwd, and
+# anchor cwd there too — the router, uploads, static files and SQLite all
+# resolve relative paths from the working directory.
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_PROJECT_ROOT))
+os.chdir(_PROJECT_ROOT)
+
+from main import app  # noqa: F401,E402
+''')
+    # NOTE: do NOT scaffold a vercel.json with a catch-all rewrite. Vercel's
+    # Python/FastAPI preset already routes every request to main.py's app.
+    # A rewrite like {"source": "/(.*)", "destination": "/api/index"} makes
+    # Vercel route using the rewritten destination path, so the app receives
+    # "/api/index" for every request and every page 404s.
+    click.echo("  Created: api/index.py (Vercel)")
+
+    (project_dir / "Dockerfile").write_text('''# NextPy production image — works on Railway, Render, Fly.io, ECS, etc.
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# System deps for Pillow (image pipeline) and common wheels
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    build-essential libjpeg62-turbo zlib1g \\
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Build Tailwind CSS at image build time (requires Node)
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \\
+    && npm install --omit=dev \\
+    && npm run build:tailwind \\
+    && apt-get purge -y nodejs npm && apt-get autoremove -y
+
+EXPOSE 8000
+
+# DATABASE_URL, NEXTPY_SECRET_KEY etc. come from the platform's env vars.
+CMD ["python", "main.py"]
+''')
+    click.echo("  Created: Dockerfile")
+
+    (project_dir / ".dockerignore").write_text('''node_modules
+.nextpy
+out
+__pycache__
+*.pyc
+.git
+.env
+''')
+    click.echo("  Created: .dockerignore")
+
+    (project_dir / "DEPLOYMENT.md").write_text('''# Deploying a NextPy app
+
+## Vercel (serverless, full-stack)
+
+1. Push the project to GitHub and import it in Vercel.
+2. Framework preset: **Other**. Build command: `npm install && npm run build:tailwind`.
+   Install command: leave empty (Python deps come from `requirements.txt`).
+3. Set environment variables:
+   - `DATABASE_URL` — hosted Postgres, e.g. `postgresql://user:pass@host/db`
+   - `NEXTPY_SECRET_KEY` — random secret for JWT/CSRF
+   - `NEXTPY_SECURE_COOKIES=true`
+4. Deploy. **Do not add a catch-all rewrite** — Vercel's Python/FastAPI preset
+   already routes every request to `main.py`'s `app` (pages, API routes, server
+   actions, uploads, SSE). A `vercel.json` rewrite like
+   `{"source": "/(.*)", "destination": "/api/index"}` makes Vercel route using
+   the rewritten destination path, so the app receives `/api/index` for every
+   request and **every page 404s**. `api/index.py` is only a fallback entry
+   point; the preset serves `main.py` directly.
+
+**If every route 404s:** the app is running (you see NextPy's 404 page) but the
+router found zero pages. Check the function logs for the startup line:
+
+```
+[NextPy] pages_dir=... exists=True routes=N
+```
+
+- `exists=False` → `pages/` is not in the deployment (commit and push it;
+  Vercel deploys from git).
+- `routes=0` with `exists=True` → the pages failed to scan; share the log.
+
+Caveats: SQLite and local disk are ephemeral on serverless — use Postgres and
+external blob storage (Vercel Blob / S3) for uploads in production.
+
+### Installing the framework on Vercel
+
+Vercel runs `pip install -r requirements.txt`, and `nextpy-framework` is on
+PyPI — it installs automatically. To use a newer unreleased version, either
+publish it or vendor `.nextpy_framework/` into the project root (`main.py`
+auto-detects it via `sys.path`).
+
+## Static export (SSG only)
+
+```bash
+nextpy build        # or: nextpy export
+```
+
+Deploy the `out/` directory to Vercel (static), Netlify, GitHub Pages, or any
+CDN. Dynamic routes, API routes and server actions are not included.
+
+## Docker / containers (Railway, Render, Fly.io, ECS)
+
+```bash
+docker build -t myapp .
+docker run -p 8000:8000 -e DATABASE_URL=... myapp
+```
+
+The Dockerfile installs Python deps, builds Tailwind, and runs `main.py`.
+''')
+    click.echo("  Created: DEPLOYMENT.md")
 
 
 def _create_project_structure(
@@ -1791,6 +2034,12 @@ _framework_dir = Path(__file__).parent / ".nextpy_framework"
 if _framework_dir.exists():
     sys.path.insert(0, str(_framework_dir))
 
+# Anchor the working directory to the project root. Serverless platforms
+# (Vercel, etc.) may run the function from a different cwd, and the router,
+# uploads, static files and SQLite all resolve relative paths from cwd.
+_PROJECT_ROOT = Path(__file__).resolve().parent
+os.chdir(_PROJECT_ROOT)
+
 import nextpy as nx
 from nextpy.admin import AdminSite
 from nextpy.config import settings
@@ -1810,31 +2059,18 @@ admin_site.register(User)
 
 # Define the app instance cleanly so Uvicorn can import it
 app = nx.create_app(
-    pages_dir="pages",
-    templates_dir="templates",
-    public_dir="public",
-    out_dir="out",
+    pages_dir=str(_PROJECT_ROOT / "pages"),
+    templates_dir=str(_PROJECT_ROOT / "templates"),
+    public_dir=str(_PROJECT_ROOT / "public"),
+    out_dir=str(_PROJECT_ROOT / "out"),
     debug=settings["debug"],
     admin_site=admin_site,
 )
 
 # Initialize the database at import time so it also runs inside uvicorn's
 # reload worker (which imports ``main:app`` rather than executing __main__).
-db_url = settings["database_url"]
-if db_url.startswith("sqlite://"):
-    # Normalize SQLite URL format
-    parts = db_url.split("://", 1)
-    if len(parts) == 2:
-        scheme, path = parts
-        if path.startswith("/"):
-            # Absolute path - ensure three slashes
-            path = path.lstrip("/")
-            db_url = f"{scheme}:///{path}"
-        else:
-            # Relative path - use sqlite:///./path format
-            db_url = f"{scheme}:///./{path}"
-
-init_db(db_url)
+# nextpy.db normalizes SQLite URLs itself — pass the configured URL through.
+init_db(settings["database_url"])
 
 if __name__ == "__main__":
     import uvicorn
@@ -1848,6 +2084,9 @@ if __name__ == "__main__":
 
 ''')
     click.echo("  Created: main.py")
+
+    # --- Deployment targets -------------------------------------------------
+    _write_deployment_files(project_dir)
 
     # Blog listing page
     (project_dir / "pages" / "blog" / "index.py").write_text('''
@@ -1893,7 +2132,7 @@ def BlogIndex(props=None):
 
                                 <div class="flex flex-col flex-1 p-6">
                                     <h2 class="text-xl font-bold text-gray-900 line-clamp-2">
-                                        <a href="blog/{post['slug']}" class="transition-colors rounded hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                        <a href="/blog/{post['slug']}" class="transition-colors rounded hover:text-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                                             {post["title"]}
                                         </a>
                                     </h2>
@@ -1911,7 +2150,7 @@ def BlogIndex(props=None):
                                     </div>
 
                                     <div class="mt-4">
-                                        <a href="blog/{post['slug']}" class="inline-flex items-center text-sm font-semibold text-indigo-600 transition-colors hover:text-indigo-800 group-hover:underline">
+                                        <a href="/blog/{post['slug']}" class="inline-flex items-center text-sm font-semibold text-indigo-600 transition-colors hover:text-indigo-800 group-hover:underline">
                                             Read more
                                             <svg class="w-4 h-4 ml-1 transition-transform group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
@@ -2306,6 +2545,9 @@ websockets>=12.0
 pillow>=10.0.0
 markdown>=3.5.0
 
+# The NextPy framework itself (published on PyPI).
+nextpy-framework>=5.3.0
+
 # PSX Language Server Dependencies (optional)
 pygls>=0.12.0
 lsprotocol>=2023.0.0
@@ -2640,9 +2882,9 @@ def Card(props=None):
     # Create PSX homepage
     (project_dir / "pages" / "index.py").write_text('''"""Interactive Homepage with PSX"""
 
-from nextpy.psx import component, useState
+from nextpy.psx import interactive_component, useState
 
-@component
+@interactive_component
 def Home(props=None):
     props = props or {}
     title = props.get("title", "Welcome to NextPy!")
@@ -2655,7 +2897,7 @@ def Home(props=None):
 
             <div class="flex flex-col items-center max-w-xl gap-8 text-center">
                 <h1 class="text-[56px] font-extrabold tracking-tighter leading-none select-none font-mono flex items-baseline">
-                    <img src="/static/images/logo.png" alt="NextPy Logo" class="w-auto h-16" />
+                    <img src="/images/logo.png" alt="NextPy Logo" class="w-auto h-16" />
                 </h1>
 
                 <h2 class="text-4xl font-bold">{title}</h2>
@@ -2834,12 +3076,12 @@ def Examples(props=None):
                         
                         <div class="grid gap-6 md:grid-cols-3">
                             {for card in [
-                                {"title": "Card 1", "color": "blue"},
-                                {"title": "Card 2", "color": "green"},
-                                {"title": "Card 3", "color": "purple"}
+                                {"title": "Card 1", "class": "bg-blue-200"},
+                                {"title": "Card 2", "class": "bg-green-200"},
+                                {"title": "Card 3", "class": "bg-purple-200"}
                             ]:
                                 <div class="p-6 transition-shadow bg-white rounded-lg shadow hover:shadow-lg">
-                                    <div class={"w-full h-32 bg-" + card["color"] + "-200 rounded mb-4"}></div>
+                                    <div class={card["class"] + " w-full h-32 rounded mb-4"}></div>
                                     <h3 class="font-semibold">{card["title"]}</h3>
                                 </div>
                             }
@@ -3048,7 +3290,9 @@ def LoginPage(props=None):
                 </div>
 
                 <div class="rounded-2xl border border-gray-200 bg-white p-8 shadow-xl shadow-gray-900/5">
-                    <div data-state-error data-state-toggle style="display: none" class="mb-5 p-3 text-sm text-red-700 rounded-lg bg-red-50"></div>
+                    {if error:
+                        <div class="mb-5 p-3 text-sm text-red-700 rounded-lg bg-red-50">{error}</div>
+                    }
 
                     <form onsubmit={handle_login} class="space-y-5">
                         <div>
@@ -3130,7 +3374,9 @@ def RegisterPage(props=None):
                 </div>
 
                 <div class="rounded-2xl border border-gray-200 bg-white p-8 shadow-xl shadow-gray-900/5">
-                    <div data-state-error data-state-toggle style="display: none" class="mb-5 p-3 text-sm text-red-700 rounded-lg bg-red-50"></div>
+                    {if error:
+                        <div class="mb-5 p-3 text-sm text-red-700 rounded-lg bg-red-50">{error}</div>
+                    }
 
                     <form onsubmit={handle_register} class="space-y-4">
                         <input type="text" value={fullName} oninput={lambda e: setFullName(e.target.value)}
@@ -3686,25 +3932,25 @@ def Features(props=None):
             "icon": "page",
             "title": "File-Based Routing",
             "description": "Create pages by adding Python files to pages/",
-            "link": "/documentation"
+            "link": "/examples"
         },
         {
             "icon": "rocket",
             "title": "Server-Side Rendering",
             "description": "Render pages on the server with get_server_side_props",
-            "link": "/documentation"
+            "link": "/examples"
         },
         {
             "icon": "lightning",
             "title": "Static Generation",
             "description": "Pre-render pages at build time with get_static_props",
-            "link": "/documentation"
+            "link": "/examples"
         },
         {
             "icon": "database",
             "title": "Database Integration",
             "description": "SQLAlchemy ORM with SQLite, PostgreSQL, MySQL",
-            "link": "/db_example"
+            "link": "/examples"
         },
         {
             "icon": "wrench",
@@ -3722,7 +3968,7 @@ def Features(props=None):
             "icon": "fire",
             "title": "Live Reload",
             "description": "Instant updates during development",
-            "link": "/documentation"
+            "link": "/examples"
         },
         {
             "icon": "shield",
@@ -3827,7 +4073,6 @@ async def get_server_side_props(context):
 
     pages = [
         {"loc": f"{base_url}/", "lastmod": datetime.now().strftime("%Y-%m-%d"), "changefreq": "daily", "priority": "1.0"},
-        {"loc": f"{base_url}/documentation", "lastmod": datetime.now().strftime("%Y-%m-%d"), "changefreq": "weekly", "priority": "0.9"},
         {"loc": f"{base_url}/examples", "lastmod": datetime.now().strftime("%Y-%m-%d"), "changefreq": "weekly", "priority": "0.8"},
         {"loc": f"{base_url}/features", "lastmod": datetime.now().strftime("%Y-%m-%d"), "changefreq": "weekly", "priority": "0.8"},
         {"loc": f"{base_url}/about", "lastmod": datetime.now().strftime("%Y-%m-%d"), "changefreq": "monthly", "priority": "0.7"},

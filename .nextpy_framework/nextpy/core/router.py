@@ -92,7 +92,12 @@ class Router:
         for file_path in self.pages_dir.rglob("*.py"):
             if file_path.name.startswith("_"):
                 continue
-                
+
+            # Skip non-page directories: server actions, private dirs
+            relative_parts = file_path.relative_to(self.pages_dir).parts
+            if any(part == "actions" or part.startswith("_") for part in relative_parts[:-1]):
+                continue
+
             # Skip layout files - they're handled separately
             if file_path.name == "layout.py":
                 continue
@@ -114,7 +119,12 @@ class Router:
         for file_path in self.pages_dir.rglob("*.psx"):
             if file_path.name.startswith("_"):
                 continue
-                
+
+            # Skip non-page directories: server actions, private dirs
+            relative_parts = file_path.relative_to(self.pages_dir).parts
+            if any(part == "actions" or part.startswith("_") for part in relative_parts[:-1]):
+                continue
+
             # Skip layout files - they're handled separately
             if file_path.name == "layout.psx":
                 continue

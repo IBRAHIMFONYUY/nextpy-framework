@@ -89,7 +89,7 @@ class HydrationEngine:
         window.nextpySanitizeHTML = function(html) {{
             const template = document.createElement('template');
             template.innerHTML = String(html == null ? '' : html);
-            const blocked = 'script,iframe,object,embed,link,meta,base,svg,math';
+            const blocked = 'script,iframe,object,embed,link,meta,base,math';
             template.content.querySelectorAll(blocked).forEach(node => node.remove());
             const walker = document.createTreeWalker(
                 template.content, NodeFilter.SHOW_ELEMENT, null

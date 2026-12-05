@@ -249,7 +249,7 @@ def Home(props=None):
 
                     <div class="flex flex-wrap items-center gap-4 mt-8">
                         <button
-                            onclick={HandleCount}
+                            onclick={lambda e: setCounter(count + 5)}
                             class="px-6 py-3.5 font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-md shadow-blue-600/20 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 active:scale-95"
                         >
                             Increment Count: {count}

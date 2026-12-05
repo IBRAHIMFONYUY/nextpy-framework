@@ -1,6 +1,11 @@
 # pages/layout.py
-from nextpy.psx import component, Link, Input, Image
+from nextpy.psx import component, Link, Input, Image, register_component
 from pages.documentation._components.github_stats import get_github_stars, format_stars
+from pages.components.theme import ThemeProvider
+from pages.components.logo import Logo
+
+register_component('ThemeProvider', ThemeProvider)
+register_component('Logo', Logo)
 
 
 @component
@@ -14,24 +19,23 @@ def Layout(children, **props):
                 <title>{props.get('title', 'NextPy by RAHIMSTUDIOS - The Python Web Framework')}</title>
                 <link rel="shortcut icon" href="/static/images/icon.png" type="image/x-icon">
                 <link href="/tailwind.css" rel="stylesheet">
+                <link id="nextpy-theme-css" href="/static/nextpy-theme.css" rel="stylesheet">
             </head>
             <body>
                 {/* Navbar */}
                 <nav className="sticky top-0 z-50 w-full py-2 bg-white border-b border-gray-100 backdrop-blur-md">
                     <div className="px-2 mx-auto max-w-7xl sm:px-6 lg:px-8">
-                        <div className="flex items-center justify-between h-16">
+                        <div className="relative flex items-center justify-between h-16">
                             
                             {/* Logo */}
                             <div className="flex items-center">
                                 <Link href="/" className="flex items-center space-x-2 group">
-                                    <div>
-                                        <Image src="/static/images/brand.png" alt="NextPy Logo" width="120" height="30">
-                                    </div>
+                                    <Logo />
                                 </Link>
                             </div>
                             
                             {/* Center Links */}
-                            <div className="items-center hidden md:flex space-x-8">
+                            <div className="absolute left-1/2 -translate-x-1/2 items-center hidden md:flex space-x-8">
                                 <Link href="/" className="text-sm font-medium text-gray-600 transition-colors hover:text-black">Home</Link>
                                 <Link href="/about" className="text-sm font-medium text-gray-600 transition-colors hover:text-black">About</Link>
                                 <Link href="/blog" className="text-sm font-medium text-gray-600 transition-colors hover:text-black">Blogs</Link>
@@ -210,6 +214,7 @@ def Layout(children, **props):
                         </div>
                     </div>
                 </footer>
+                <ThemeProvider />
             </body>
         </html>
     )

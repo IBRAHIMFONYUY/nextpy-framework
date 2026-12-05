@@ -64,3 +64,74 @@ async def stream_route(module: Any, context: Dict[str, Any], fallback_html: str)
 
     for chunk in chunk_html(fallback_html):
         yield chunk
+
+
+# ---------------------------------------------------------------------------
+# Server-Sent Events (SSE) streaming
+# ---------------------------------------------------------------------------
+
+def sse_frame(data: Any, event: Optional[str] = None, id: Optional[str] = None) -> str:
+    """Format one SSE frame. ``data`` may be a string or any JSON-serializable."""
+    import json as _json
+    if not isinstance(data, str):
+        data = _json.dumps(data)
+    lines = []
+    if event:
+        lines.append(f"event: {event}")
+    if id is not None:
+        lines.append(f"id: {id}")
+    for line in str(data).split("\n"):
+        lines.append(f"data: {line}")
+    return "\n".join(lines) + "\n\n"
+
+
+async def sse_stream(source: Any) -> AsyncIterator[str]:
+    """Wrap a sync/async iterable of chunks into SSE frames.
+
+    Each item may be:
+      * ``str``/``bytes`` — sent as a ``data:`` frame (raw text)
+      * ``dict`` with ``data``/``event``/``id`` keys — sent as a full frame
+      * ``tuple(event, data)`` — sent as ``event:`` + ``data:``
+    A final ``[DONE]`` sentinel item ends the stream cleanly.
+    """
+    if source is None:
+        return
+    if inspect.isasyncgen(source) or hasattr(source, "__aiter__"):
+        async for item in source:
+            for frame in _sse_item_frames(item):
+                yield frame
+    else:
+        for item in source:
+            for frame in _sse_item_frames(item):
+                yield frame
+
+
+def _sse_item_frames(item: Any):
+    if item is None:
+        return
+    if item == "[DONE]":
+        yield "data: [DONE]\n\n"
+        return
+    if isinstance(item, tuple) and len(item) == 2:
+        yield sse_frame(item[1], event=item[0])
+        return
+    if isinstance(item, dict) and ("data" in item or "event" in item):
+        yield sse_frame(item.get("data", ""), event=item.get("event"), id=item.get("id"))
+        return
+    if isinstance(item, (bytes, bytearray)):
+        item = item.decode("utf-8", errors="replace")
+    yield sse_frame(str(item))
+
+
+def sse_response(source: Any, *, headers: Optional[Dict[str, str]] = None):
+    """Build a ``StreamingResponse`` serving ``source`` as ``text/event-stream``."""
+    from fastapi.responses import StreamingResponse
+
+    extra = {
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    }
+    if headers:
+        extra.update(headers)
+    return StreamingResponse(sse_stream(source), media_type="text/event-stream", headers=extra)

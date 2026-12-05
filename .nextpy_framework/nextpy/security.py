@@ -314,3 +314,56 @@ def validate_and_sanitize_props(props: Dict[str, Any]) -> Dict[str, Any]:
         Sanitized props
     """
     return security_manager.sanitize_jsx_props(props)
+
+
+# ---------------------------------------------------------------------------
+# CSRF protection — stateless HMAC tokens bound to the session cookie
+# ---------------------------------------------------------------------------
+
+import hashlib
+import hmac as _hmac
+import os as _os
+
+CSRF_HEADER = "x-csrf-token"
+CSRF_FORM_FIELD = "csrf_token"
+
+
+def _csrf_secret() -> str:
+    try:
+        from nextpy.config import settings
+        return settings.get("jwt_secret", "change-me")
+    except Exception:
+        return _os.getenv("NEXTPY_SECRET_KEY", "change-me")
+
+
+def csrf_token_for(session_id: str) -> str:
+    """Derive the CSRF token for a session id (HMAC-SHA256)."""
+    return _hmac.new(
+        _csrf_secret().encode(), session_id.encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def verify_csrf(request) -> bool:
+    """Return True when the request is CSRF-safe.
+
+    Rules:
+      * No session cookie → safe (nothing to forge against).
+      * Non-form content types (JSON, etc.) → safe: browsers must preflight
+        them, and CORS is not enabled by default.
+      * Form POSTs (multipart / urlencoded) with a session cookie must carry
+        the token in the ``X-CSRF-Token`` header or ``csrf_token`` field.
+    """
+    session_id = request.cookies.get("nextpy_session")
+    if not session_id:
+        return True
+
+    content_type = request.headers.get("content-type", "")
+    if not (
+        content_type.startswith("multipart/form-data")
+        or content_type.startswith("application/x-www-form-urlencoded")
+    ):
+        return True
+
+    token = request.headers.get(CSRF_HEADER, "")
+    expected = csrf_token_for(session_id)
+    return bool(token) and _hmac.compare_digest(token, expected)

@@ -2,6 +2,15 @@
 True JSX Parser for Python - Parse actual JSX syntax in Python files
 Allows writing <div>...</div> directly in Python code
 """
+# DEPRECATED: legacy JSX pipeline. PSX (nextpy.psx) is the canonical
+# component system; this module is kept for backwards compatibility
+# with .py.jsx files and nextpy.jsx helpers. New code should use PSX.
+import warnings as _warnings
+_warnings.warn(
+    'nextpy.true_jsx is deprecated; use nextpy.psx (PSX) instead',
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 import re
 import ast
