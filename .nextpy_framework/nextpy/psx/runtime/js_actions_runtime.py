@@ -2638,6 +2638,100 @@ class NextPyActionRuntime {
         };
         useClipboardCopy.__needsComponentId = true;
         this.functions.set('__use_clipboard_copy__', useClipboardCopy);
+
+        // ------------------------------------------------------------------
+        // Compiler builtin mappings (nextpy/psx/compiler/actions.py
+        // python_builtins). The compiler emits these __x__ names for Python
+        // builtins; they must exist here or handlers crash with
+        // "Unknown function".
+        // ------------------------------------------------------------------
+        const toArray = (iter) => {
+            if (iter === null || iter === undefined) return [];
+            if (Array.isArray(iter)) return iter;
+            if (typeof iter === 'string') return Array.from(iter);
+            if (iter instanceof Set) return Array.from(iter);
+            if (typeof iter[Symbol.iterator] === 'function') return Array.from(iter);
+            return [];
+        };
+
+        this.functions.set('__len__', (obj) => {
+            if (Array.isArray(obj)) return obj.length;
+            if (typeof obj === 'string') return obj.length;
+            if (obj instanceof Set) return obj.size;
+            if (typeof obj === 'object' && obj !== null) return Object.keys(obj).length;
+            return 0;
+        });
+        this.functions.set('__dict__', (obj) => ({ ...(obj || {}) }));
+        this.functions.set('__set__', (iter) => new Set(toArray(iter)));
+        this.functions.set('__tuple__', (iter) => toArray(iter));
+
+        // Python range(stop) / range(start, stop) / range(start, stop, step).
+        // The runtime appends a kwargs object as the last arg — ignore
+        // non-number arguments.
+        this.functions.set('__range__', (...args) => {
+            const nums = args.filter((a) => typeof a === 'number');
+            let start = 0, stop = 0, step = 1;
+            if (nums.length === 1) {
+                stop = nums[0];
+            } else if (nums.length >= 2) {
+                start = nums[0]; stop = nums[1];
+                if (nums.length >= 3) step = nums[2];
+            } else {
+                return [];
+            }
+            const out = [];
+            if (step > 0) { for (let i = start; i < stop; i += step) out.push(i); }
+            else if (step < 0) { for (let i = start; i > stop; i += step) out.push(i); }
+            return out;
+        });
+
+        this.functions.set('__enumerate__', (iterable, start = 0) => {
+            const s = typeof start === 'number' ? start : 0;
+            return toArray(iterable).map((v, i) => [s + i, v]);
+        });
+
+        this.functions.set('__zip__', (...args) => {
+            const iters = args
+                .filter((a) => Array.isArray(a) || typeof a === 'string' || a instanceof Set)
+                .map(toArray);
+            if (!iters.length) return [];
+            const min = Math.min(...iters.map((a) => a.length));
+            const out = [];
+            for (let i = 0; i < min; i++) out.push(iters.map((a) => a[i]));
+            return out;
+        });
+
+        this.functions.set('__sum__', (arr, start = 0) =>
+            toArray(arr).reduce((a, b) => a + b, typeof start === 'number' ? start : 0));
+
+        this.functions.set('__sorted__', (arr, kwargs = {}) => {
+            const reverse = !!(kwargs && kwargs.reverse === true);
+            return toArray(arr).slice().sort((x, y) => {
+                if (x < y) return reverse ? 1 : -1;
+                if (x > y) return reverse ? -1 : 1;
+                return 0;
+            });
+        });
+
+        this.functions.set('__reversed__', (arr) => toArray(arr).slice().reverse());
+        this.functions.set('__any__', (arr) => toArray(arr).some(Boolean));
+        this.functions.set('__all__', (arr) => toArray(arr).every(Boolean));
+
+        this.functions.set('__map__', (...args) => {
+            const fn = args.find((a) => typeof a === 'function');
+            const iterable = args.find((a) => a !== fn &&
+                (Array.isArray(a) || typeof a === 'string' || a instanceof Set));
+            if (typeof fn !== 'function') return [];
+            return toArray(iterable).map((v, i) => fn(v, i));
+        });
+
+        this.functions.set('__filter__', (...args) => {
+            const fn = args.find((a) => typeof a === 'function');
+            const iterable = args.find((a) => a !== fn &&
+                (Array.isArray(a) || typeof a === 'string' || a instanceof Set));
+            if (typeof fn !== 'function') return [];
+            return toArray(iterable).filter((v, i) => fn(v, i));
+        });
     }
 
     _executeDefineFunction(data, componentId) {

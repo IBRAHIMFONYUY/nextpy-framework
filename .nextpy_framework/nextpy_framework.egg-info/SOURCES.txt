@@ -111,6 +111,7 @@ pyproject.toml
 .nextpy_framework/nextpy/tests/conftest.py
 .nextpy_framework/nextpy/tests/setup_complete.py
 .nextpy_framework/nextpy/tests/test_autodebug_enhanced.py
+.nextpy_framework/nextpy/tests/test_builtin_runtime_consistency.py
 .nextpy_framework/nextpy/tests/test_cli_scaffolding.py
 .nextpy_framework/nextpy/tests/test_colors.py
 .nextpy_framework/nextpy/tests/test_component_rendering.py
