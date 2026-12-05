@@ -2889,7 +2889,7 @@ def Home(props=None):
     props = props or {}
     title = props.get("title", "Welcome to NextPy!")
     message = props.get("message", "Build amazing web apps with Python and True JSX")
-    [count, setCount] = useState(0)
+    
 
     return (
         <div class="flex flex-col items-center justify-between min-h-screen p-8 font-sans antialiased text-black bg-white selection:bg-gray-200">
@@ -2902,15 +2902,6 @@ def Home(props=None):
 
                 <h2 class="text-4xl font-bold">{title}</h2>
                 <p class="text-xl text-gray-600">{message}</p>
-
-                <div class="flex items-center gap-4">
-                    <button onclick={lambda e: setCount(count + 1)} class="px-6 py-3 font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700">
-                        Count: {count}
-                    </button>
-                    <a href="/features" class="px-6 py-3 font-semibold text-blue-600 bg-white border border-blue-600 rounded-lg hover:bg-blue-50">
-                        Features
-                    </a>
-                </div>
 
                 <ol class="list-decimal list-inside text-left text-[16px] font-mono text-gray-800 space-y-2.5">
                     <li>
@@ -2967,40 +2958,7 @@ def About(props=None):
                         <h1 class="mb-4 text-4xl font-bold text-gray-900">{title}</h1>
                         <p class="text-xl text-gray-600">{description}</p>
                     </div>
-                    
-                    <div class="grid gap-8 mb-12 md:grid-cols-2">
-                        {for section in [
-                            {
-                                "title": "True JSX Syntax",
-                                "content": "Write exact JSX syntax in Python with no compilation step needed",
-                                "code": "Use @component on a Python function and return JSX."
-                            },
-                            {
-                                "title": "Python Logic in JSX",
-                                "content": "Use real Python for loops, if conditions, and try-catch in your JSX",
-                                "code": "Use a Python for loop directly inside JSX braces."
-                            },
-                            {
-                                "title": "Virtual DOM",
-                                "content": "Optimized rendering with diffing and patching for maximum performance",
-                                "code": "The renderer builds and diffs virtual nodes for you."
-                            },
-                            {
-                                "title": "Server-Side Rendering",
-                                "content": "Full SSR support with getServerSideProps and getStaticProps",
-                                "code": "Return props from getServerSideProps(context)."
-                            }
-                        ]:
-                            <div class="p-6 bg-white rounded-lg shadow-lg">
-                                <h3 class="mb-2 text-xl font-semibold">{section["title"]}</h3>
-                                <p class="mb-4 text-gray-600">{section["content"]}</p>
-                                <pre class="p-3 overflow-x-auto text-sm text-green-400 bg-gray-900 rounded">
-                                    {section["code"]}
-                                </pre>
-                            </div>
-                        }
-                    </div>
-                    
+                   
                     <div class="text-center">
                         <a href="/" class="inline-block px-8 py-3 font-semibold text-white transition-colors bg-blue-600 rounded-lg shadow-lg hover:bg-blue-700">
                             Back to Home
@@ -3074,18 +3032,6 @@ def Examples(props=None):
                     <section class="mb-12">
                         <h2 class="mb-6 text-2xl font-semibold">Component Examples</h2>
                         
-                        <div class="grid gap-6 md:grid-cols-3">
-                            {for card in [
-                                {"title": "Card 1", "class": "bg-blue-200"},
-                                {"title": "Card 2", "class": "bg-green-200"},
-                                {"title": "Card 3", "class": "bg-purple-200"}
-                            ]:
-                                <div class="p-6 transition-shadow bg-white rounded-lg shadow hover:shadow-lg">
-                                    <div class={card["class"] + " w-full h-32 rounded mb-4"}></div>
-                                    <h3 class="font-semibold">{card["title"]}</h3>
-                                </div>
-                            }
-                        </div>
                     </section>
                     
                     <div class="text-center">
@@ -3635,8 +3581,7 @@ def Showcase(props=None):
                 </Motion>
                 <AnimatePresence>
                     {if panelOpen:
-                        <Motion
-                            initial={{"opacity": 0, "transform": "scale(0.9)"}}
+                        <Motion initial={{"opacity": 0, "transform": "scale(0.9)"}}
                             animate={{"opacity": 1, "transform": "scale(1)"}}
                             exit={{"opacity": 0, "transform": "scale(0.9) translateY(-8px)"}}
                             transition={{"duration": 0.3}}

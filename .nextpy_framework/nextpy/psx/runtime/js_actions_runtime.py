@@ -417,6 +417,13 @@ class NextPyActionRuntime {
         } else if (typeof window[funcName] === 'function') {
             return window[funcName](...evaluatedArgs);
         } else {
+            // The compiler's builtin map emits dotted JS globals
+            // (Array.from, Math.min, console.log, JSON.stringify, ...).
+            // Resolve them against the global object before giving up.
+            const globalFn = this._resolveGlobalFunction(funcName);
+            if (globalFn) {
+                return globalFn(...evaluatedArgs);
+            }
             const componentFns = component && component.functions ? [...component.functions.keys()] : [];
             throw new Error(
                 `Unknown function: ${funcName}. ` +
@@ -426,6 +433,18 @@ class NextPyActionRuntime {
                 `and a running server keeps the old copy in memory.`
             );
         }
+    }
+
+    _resolveGlobalFunction(name) {
+        if (typeof name !== 'string' || !name.includes('.')) return null;
+        const parts = name.split('.');
+        const root = (typeof window !== 'undefined' ? window : globalThis)[parts[0]];
+        let obj = root;
+        for (let i = 1; i < parts.length; i++) {
+            if (obj === null || obj === undefined) return null;
+            obj = obj[parts[i]];
+        }
+        return typeof obj === 'function' ? obj : null;
     }
 
     _executeCallMethod(data, componentId) {

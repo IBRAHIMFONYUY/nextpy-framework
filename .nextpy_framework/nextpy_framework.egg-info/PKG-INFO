@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nextpy-framework
-Version: 5.3.2
+Version: 5.3.3
 Summary: The Python Web Framework introducing file-based routing, SSR, and SSG and more
 Author: RahimStudios
 License: MIT
@@ -146,16 +146,19 @@ Write component-based user interfaces using NextPy's Python Syntax Extension.
 ## Example psx 
 
 ```python
-from nextpy.psx import component, useState
+from nextpy.psx import interactive_component, useState
 
-@component
+@interactive_component
 def Home(props=None):
     [count, setCount] = useState(0)
+
+    def handle_increment(e):
+        setCount(count + 1)
 
     return (
         <div>
             <h1>Welcome to NextPy</h1>
-            <button onclick={lambda e: setCount(count + 1)}>
+            <button onclick={handle_increment}>
                 Count: {count}
             </button>
         </div>
@@ -163,61 +166,6 @@ def Home(props=None):
 
 default = Home
 ```
-
----
-
-## Server Action
-
-Define a server action (runs on the server, callable from any PSX component):
-
-```python
-# pages/actions/todos.py
-from nextpy.server_actions import server_action
-
-@server_action()
-async def create_todo(title: str, session=None):
-    todo = Todo(title=title, completed=False)
-    session.add(todo)
-    session.commit()
-    return {"id": todo.id, "title": title}
-```
-
-Call it from client PSX with `callServerAction`:
-
-```python
-from nextpy.psx import component, callServerAction
-
-@component
-def TodoForm(props=None):
-    def handle_add(e):
-        callServerAction("create_todo", {"title": "Buy milk"})
-
-    return <button onclick={handle_add}>Add todo</button>
-```
-
----
-
-## API Route
-
-REST endpoints are plain Python files under `pages/api/` — export `get`/`post`/etc. functions:
-
-```python
-# pages/api/hello.py
-from fastapi import Request
-
-async def get(request: Request):
-    """GET /api/hello"""
-    return {"message": "Hello from NextPy!"}
-
-async def post(request: Request):
-    """POST /api/hello"""
-    data = await request.json()
-    return {"received": data}
-```
-
-Available at `GET /api/hello` and `POST /api/hello`.
-
----
 
 
 ### Full-Stack by Default
