@@ -37,6 +37,8 @@ def Counter(props=None):
             </button>
         </div>
     )
+
+default = Counter
 ```
 
 No build step. No `npm install`. No transpiler. The framework compiles PSX to optimized HTML + JavaScript at runtime.
