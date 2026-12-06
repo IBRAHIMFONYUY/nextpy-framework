@@ -10,10 +10,8 @@ services:
       npm ci
       npm run build:tailwind
       cd ../../
-      # Install Python dependencies, then the framework package itself
-      # (requirements.txt only lists deps — `import nextpy` needs the package)
+      # Install Python dependencies (includes nextpy-framework itself)
       pip install -r requirements.txt
-      pip install -e .
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
