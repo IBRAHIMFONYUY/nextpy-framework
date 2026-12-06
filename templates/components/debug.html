@@ -83,7 +83,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 // Show reload indicator when files change
-const eventSource = new EventSource('/__nextpy__/reload');
+const eventSource = new EventSource('/__nextpy/hmr');
 eventSource.onmessage = () => {
     const indicator = document.getElementById('nextpy-hot-reload');
     if (indicator) {

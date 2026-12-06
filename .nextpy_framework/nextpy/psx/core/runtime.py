@@ -1416,9 +1416,33 @@ def process_python_logic(psx_str: str, context: Dict[str, Any],
                 result_parts.append(processed_body)
             
             # Replace the for loop with the processed content
-            result = result[:start_pos] + ''.join(result_parts) + result[end_pos:]
-            pos = start_pos + len(''.join(result_parts))
-            
+            rendered_items = ''.join(result_parts)
+
+            # Wrap the loop in a conditional span so the client re-renders it
+            # when the iterable's state changes — the same mechanism {if}
+            # blocks use.  data-if-true keeps the raw PSX {for ...} source so
+            # the JS runtime can re-expand it per item on state change.
+            # Loops containing {if} blocks or component tags cannot be
+            # re-evaluated client-side (the JS evaluator has no if/component
+            # support) — keep the previous SSR-only behaviour for those.
+            for_source = result[start_pos:end_pos]
+            if ('{if' not in for_source and '{elif' not in for_source
+                    and 'data-if-condition' not in for_source
+                    and '__PSX_IFATTR_' not in for_source
+                    and not re.search(r'<[A-Z]', for_source)):
+                component_id = enhanced_context.get('_component_id', '')
+                escaped_cond = html.escape(iterable_expr.strip())
+                escaped_true = html.escape(for_source)
+                wrapped = (f'<span data-if-condition="{escaped_cond}" '
+                           f'data-if-true="{escaped_true}" data-if-false="" '
+                           f'data-component-id="{component_id}">'
+                           f'{rendered_items}</span>')
+                result = result[:start_pos] + wrapped + result[end_pos:]
+                pos = start_pos + len(wrapped)
+            else:
+                result = result[:start_pos] + rendered_items + result[end_pos:]
+                pos = start_pos + len(rendered_items)
+
         except:
             # If processing fails, skip this for loop
             pos = end_pos

@@ -61,7 +61,7 @@ class HotReloadHandler:
             ],
         }
 
-        # Directories to watch
+        # Directories to watch for in-browser HMR (not uvicorn process restart)
         self.watch_dirs = {
             "pages",
             "components",
@@ -71,7 +71,6 @@ class HotReloadHandler:
             "assets",
             "styles",
             "scripts",
-            ".nextpy_framework",
         }
 
         # Files that should always trigger reload
@@ -213,17 +212,18 @@ class HotReloadHandler:
                     self._debounce_reload(event.src_path)
 
     def _trigger_reload(self):
-        """Broadcast an HMR signal to all SSE-connected browsers, then
-        invoke the server reload callback (which restarts uvicorn)."""
-        # Notify every browser tab listening on /__nextpy/hmr so the browser
-        # starts polling for the new server before uvicorn has finished
-        # restarting.  The SSE client script reconnects automatically and
-        # reloads the page the moment the server is responsive again.
+        """Broadcast an HMR signal so open tabs refresh in-process.
+
+        Page/component/template edits must not restart the uvicorn worker:
+        SSE and WebSocket clients would hold the shutdown open ("Waiting for
+        connections to close") and the browser would spin until the worker
+        was killed.
+        """
         try:
             from nextpy.server.app import _hmr_signal_all
             _hmr_signal_all()
         except Exception:
-            pass  # HMR notification is best-effort
+            pass
 
         if self.reload_callback:
             self.reload_callback()
@@ -333,6 +333,90 @@ def _format_size(size_bytes: int) -> str:
     return f"{size:.1f} {size_names[i]}"
 
 
+_PROCESS_RELOAD_INCLUDES = (
+    "main.py",
+    "app.py",
+    "config.py",
+    "settings.py",
+    ".env",
+    ".env.local",
+)
+
+_PROCESS_RELOAD_EXCLUDES = (
+    "*/pages/*",
+    "pages/*",
+    "*/components/*",
+    "components/*",
+    "*/templates/*",
+    "templates/*",
+    "*/public/*",
+    "public/*",
+    "*/styles/*",
+    "styles/*",
+    "*/scripts/*",
+    "scripts/*",
+    "*/static/*",
+    "static/*",
+    "*/__pycache__/*",
+    "*/node_modules/*",
+    "*/out/*",
+    "*/.nextpy/*",
+    "*.pyc",
+    "*.db",
+    "*.sqlite*",
+)
+
+
+def _dev_uvicorn_kwargs(
+    project_dir: Path,
+    *,
+    host: str,
+    port: int,
+    reload: bool,
+    app_dir: str,
+) -> dict:
+    """Uvicorn settings that do not deadlock on live SSE/WebSocket clients.
+
+    Page, component, template, and CSS edits are applied in-process via the
+    HMR watcher. Only entry/config/framework Python files restart the worker,
+    and that restart is immediate (`timeout_graceful_shutdown=0`).
+    """
+    kwargs: dict = {
+        "host": host,
+        "port": port,
+        "app_dir": app_dir,
+        "log_level": "info",
+        "timeout_keep_alive": 5,
+    }
+    try:
+        import inspect
+        from uvicorn.config import Config
+
+        if "timeout_graceful_shutdown" in inspect.signature(Config.__init__).parameters:
+            kwargs["timeout_graceful_shutdown"] = 0
+    except Exception:
+        pass
+
+    if not reload:
+        return kwargs
+
+    reload_dirs = ["."]
+    for name in (".nextpy_framework", "middleware", "models"):
+        if (project_dir / name).exists() and name not in reload_dirs:
+            reload_dirs.append(name)
+
+    kwargs.update(
+        {
+            "reload": True,
+            "reload_dirs": reload_dirs,
+            "reload_includes": list(_PROCESS_RELOAD_INCLUDES)
+            + (["*.py"] if any(d != "." for d in reload_dirs) else []),
+            "reload_excludes": list(_PROCESS_RELOAD_EXCLUDES),
+        }
+    )
+    return kwargs
+
+
 @click.group()
 @click.version_option(version=__version__, prog_name="NextPy")
 def cli():
@@ -398,70 +482,23 @@ def dev(port: int, host: str, reload: bool, debug: bool):
         click.echo(click.style("  Watchdog: not installed (using polling reload)", fg="yellow"))
     click.echo(click.style("\n  Starting server...\n", fg="bright_black"))
 
-    if reload:
-        # Enhanced reload configuration with JSX support
-        reload_dirs = [
-            "pages",
-            "components",
-            "templates",
-            "public",
-            "static",
-            "styles",
-            "scripts",
-            ".nextpy_framework",
-        ]
+    if reload and debug:
+        click.echo(click.style(
+            "  Live reload: pages/components/templates refresh the browser; "
+            "main.py and framework code restart the server.",
+            fg="bright_black",
+        ))
 
-        # Filter to only existing directories
-        existing_reload_dirs = []
-        for reload_dir in reload_dirs:
-            dir_path = project_dir / reload_dir
-            if dir_path.exists():
-                existing_reload_dirs.append(reload_dir)
-                if debug:
-                    click.echo(click.style(f"  Watching: {reload_dir}/"))
-
-        # Enhanced reload patterns for JSX files
-        reload_includes = [
-            "*.py",
-            "*.psx",
-            "*.py.jsx",
-            "*.jsx",
-            "*.html",
-            "*.htm",
-            "*.css",
-            "*.scss",
-            "*.sass",
-            "*.less",
-            "*.js",
-            "*.ts",
-            "*.json",
-            "*.yaml",
-            "*.yml",
-            "*.env",
-            "requirements.txt",
-            "package.json",
-            "tailwind.config.js",
-            "postcss.config.js",
-        ]
-
-        uvicorn.run(
-            main_module,
+    uvicorn.run(
+        main_module,
+        **_dev_uvicorn_kwargs(
+            project_dir,
             host=host,
             port=port,
-            reload=True,
+            reload=reload,
             app_dir=str(project_dir),
-            reload_dirs=existing_reload_dirs,
-            reload_includes=reload_includes,
-            log_level="info",
-        )
-    else:
-        uvicorn.run(
-            main_module,
-            host=host,
-            port=port,
-            app_dir=str(project_dir),
-            log_level="info",
-        )
+        ),
+    )
 
 
 @cli.command()
@@ -2080,6 +2117,11 @@ if __name__ == "__main__":
         host=settings["host"],
         port=settings["port"],
         reload=settings["development"],
+        timeout_graceful_shutdown=0,
+        reload_excludes=[
+            "pages/*", "components/*", "templates/*", "public/*",
+            "styles/*", "*/__pycache__/*",
+        ],
     )
 
 ''')
@@ -2882,27 +2924,33 @@ def Card(props=None):
     # Create PSX homepage
     (project_dir / "pages" / "index.py").write_text('''"""Interactive Homepage with PSX"""
 
-from nextpy.psx import interactive_component, useState
 
-@interactive_component
+from nextpy.psx import interactive_component as component
+
+
+@component
 def Home(props=None):
     props = props or {}
     title = props.get("title", "Welcome to NextPy!")
     message = props.get("message", "Build amazing web apps with Python and True JSX")
-    
 
     return (
         <div class="flex flex-col items-center justify-between min-h-screen p-8 font-sans antialiased text-black bg-white selection:bg-gray-200">
+            <head>
+            {/* optionally load a stylesheet from public/css <link rel="stylesheet" href="static/css/styles.css" /> */}
+            </head>
+            {/* Top spacer to perfectly center the main content vertically */}
             <div class=""></div>
 
+            {/* Main Centered Content */}
             <div class="flex flex-col items-center max-w-xl gap-8 text-center">
+                {/* Logo Section */}
                 <h1 class="text-[56px] font-extrabold tracking-tighter leading-none select-none font-mono flex items-baseline">
-                    <img src="/images/logo.png" alt="NextPy Logo" class="w-auto h-16" />
+                    <img src="static/images/logo.png" alt="NextPy Logo" class="w-auto h-16" />
+
                 </h1>
 
-                <h2 class="text-4xl font-bold">{title}</h2>
-                <p class="text-xl text-gray-600">{message}</p>
-
+                {/* Step-by-Step Instructions */}
                 <ol class="list-decimal list-inside text-left text-[16px] font-mono text-gray-800 space-y-2.5">
                     <li>
                         Get started by editing
@@ -2913,13 +2961,92 @@ def Home(props=None):
                     </li>
                     <li>Save and see your changes instantly.</li>
                 </ol>
-            </div>
 
+                {/* Call To Action Buttons */}
+                <div class="flex flex-col items-center gap-4 mt-2 sm:flex-row">
+                
+                    <a
+                        href="https://nextpy-framework.onrender.com/deploy"
+                        class="flex items-center gap-2 bg-black text-white px-6 py-3 rounded-full text-[14px] font-medium transition-colors hover:bg-[#2c2c2c] shadow-sm"
+                        
+                    >
+                        <svg
+                            class="w-6 h-6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            viewBox="0 0 24 24"
+                        >
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M7 18a4 4 0 010-8 5 5 0 019.7-1.2A3.5 3.5 0 0117.5 18H7z"
+                            />
+                            <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                d="M12 14V8m0 0l-3 3m3-3l3 3"
+                            />
+                        </svg>
+                        
+                        Deploy now
+                    </a>
+                    
+                    <a
+                        href="https://nextpy-framework.onrender.com/"
+                        class="flex items-center justify-center border border-black/[0.08] bg-white text-black px-6 py-3 rounded-full text-[14px] font-medium transition-colors hover:bg-gray-50 hover:border-black/[0.15] min-w-[140px]"
+                        
+                    >
+                        Read our docs
+                    </a>
+                </div>
+                
+                <div class="flex flex-wrap items-center justify-center gap-x-8 text-[14px] font-medium text-gray-600 w-full max-w-2xl py-4 border-t border-gray-100 sm:border-none">
+                    <a
+                    href="https://nextpy-framework.onrender.com/learn"
+                    class="flex items-center gap-2 transition-colors hover:underline hover:text-black"
+                    
+                >
+                    {/* Document Icon */}
+                    <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                    </svg>
+                    Learn
+                </a>
+
+                <a
+                    href="https://nextpy-framework.onrender.com/templates"
+                    class="flex items-center gap-2 transition-colors hover:underline hover:text-black"
+                    
+                >
+                    {/* Window Layout Icon */}
+                    <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm0 7a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zm10 0a1 1 0 011-1h4a1 1 0 011 1v6a1 1 0 01-1 1h-4a1 1 0 01-1-1v-6z"/>
+                    </svg>
+                    Examples
+                </a>
+
+                <a
+                    href="https://nextpy-framework.onrender.com/"
+                    class="flex items-center gap-1.5 hover:underline hover:text-black transition-colors"
+                    
+                >
+                    {/* Globe Icon */}
+                    <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
+                    </svg>
+                    Go to nextpy.org →
+                </a>
+                </div>
+
+            </div>
+            
             <footer class="flex flex-wrap items-center justify-center text-[14px] font-medium text-gray-600 w-full max-w-2xl py-4 border-t border-gray-100 sm:border-none">
                The Python Web Framework for Everyone
             </footer>
         </div>
     )
+
 
 def getServerSideProps(context):
     return {
@@ -2929,7 +3056,9 @@ def getServerSideProps(context):
         }
     }
 
+
 default = Home
+
 ''')
     click.echo("  Created: pages/index.py (PSX homepage)")
 

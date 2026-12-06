@@ -100,6 +100,19 @@ def _hmr_signal_all_sync() -> None:
             pass
 
 
+def _hmr_close_all() -> None:
+    """Unblock SSE generators so uvicorn can shut the worker down.
+
+    Long-lived EventSource/WebSocket connections are why the terminal stuck
+    on "Waiting for connections to close" and the browser spun forever.
+    """
+    for q in list(_hmr_clients):
+        try:
+            q.put_nowait("shutdown")
+        except Exception:
+            pass
+
+
 def get_api_app() -> FastAPI:
     """Return the FastAPI instance created by :func:`create_app`."""
     if _api_app is None:
@@ -188,6 +201,7 @@ class NextPyApp:
             if self.debug:
                 print(f"Tailwind check/build failed: {e}")
 
+        self._reload_lock = threading.Lock()
         self._start_hmr_watcher()
 
     # ------------------------------------------------------------------ #
@@ -201,8 +215,17 @@ class NextPyApp:
     _HMR_WATCH_INTERVAL = 0.4
     _HMR_WATCH_DEBOUNCE = 0.6
 
-    @staticmethod
-    def _hmr_snapshot(root: Path) -> Dict[str, float]:
+    _HMR_SKIP_DIRS = {
+        "__pycache__", "node_modules", ".git", "out", ".nextpy",
+        ".venv", "venv", "uploads",
+    }
+    _HMR_SKIP_SUFFIXES = {
+        ".pyc", ".pyo", ".db", ".sqlite", ".sqlite3", ".swp", ".tmp",
+        ".map", ".log",
+    }
+
+    @classmethod
+    def _hmr_snapshot(cls, root: Path) -> Dict[str, float]:
         """Map of relative file path → mtime for watchable files under root."""
         snap: Dict[str, float] = {}
         if not root.exists():
@@ -211,7 +234,9 @@ class NextPyApp:
             if not path.is_file():
                 continue
             parts = path.relative_to(root).parts
-            if any(p.startswith(".") or p == "__pycache__" for p in parts):
+            if any(p.startswith(".") or p in cls._HMR_SKIP_DIRS for p in parts):
+                continue
+            if path.suffix.lower() in cls._HMR_SKIP_SUFFIXES:
                 continue
             try:
                 snap[str(path.relative_to(root))] = path.stat().st_mtime
@@ -233,13 +258,26 @@ class NextPyApp:
             now = time.monotonic()
             if changed and now - last_signal >= self._HMR_WATCH_DEBOUNCE:
                 last_signal = now
+                try:
+                    self.reload_routes()
+                except Exception:
+                    pass
                 _hmr_signal_all()
 
     def _start_hmr_watcher(self) -> None:
         """Start the dev-mode file watcher that drives browser reloads."""
         if os.environ.get("DEVELOPMENT") != "true":
             return
-        roots = [p for p in (self.pages_dir, self.templates_dir) if p.exists()]
+        extra = [
+            Path("components"),
+            Path("styles"),
+            Path("scripts"),
+            Path("static"),
+            self.public_dir,
+        ]
+        roots = [
+            p for p in (self.pages_dir, self.templates_dir, *extra) if p.exists()
+        ]
         if not roots:
             return
         thread = threading.Thread(
@@ -440,6 +478,7 @@ class NextPyApp:
         # server is ready.                                                    #
         # ------------------------------------------------------------------ #
         @self.app.get("/__nextpy/hmr")
+        @self.app.get("/__nextpy__/reload")
         async def hmr_sse(request: Request):
             """Server-Sent Events endpoint for browser hot-reload."""
             if os.environ.get("DEVELOPMENT") != "true":
@@ -457,13 +496,15 @@ class NextPyApp:
                     # the SSE channel is live.
                     yield "data: connected\n\n"
                     while True:
-                        # Wait for a reload signal (up to 25 s, then send a
-                        # keep-alive comment so proxies don't close the stream).
+                        if await request.is_disconnected():
+                            break
                         try:
-                            msg = await asyncio.wait_for(queue.get(), timeout=25)
+                            msg = await asyncio.wait_for(queue.get(), timeout=15)
+                            if msg == "shutdown":
+                                yield "data: reconnect\n\n"
+                                break
                             yield f"data: {msg}\n\n"
                         except asyncio.TimeoutError:
-                            # Keep-alive comment — not an event, browsers ignore it.
                             yield ": ping\n\n"
                 except asyncio.CancelledError:
                     pass
@@ -474,11 +515,22 @@ class NextPyApp:
                 event_stream(),
                 media_type="text/event-stream",
                 headers={
-                    "Cache-Control": "no-cache",
-                    "X-Accel-Buffering": "no",   # Disable Nginx buffering
+                    "Cache-Control": "no-cache, no-transform",
+                    "X-Accel-Buffering": "no",
                     "Connection": "keep-alive",
                 },
             )
+
+        @self.app.on_event("startup")
+        async def _hmr_capture_loop() -> None:
+            global _hmr_loop
+            _hmr_loop = asyncio.get_running_loop()
+
+        @self.app.on_event("shutdown")
+        async def _hmr_shutdown_clients() -> None:
+            _hmr_close_all()
+            # Give generators a tick to observe the sentinel and exit.
+            await asyncio.sleep(0)
 
         # CSRF token endpoint — returns the token bound to the session cookie
         # so client helpers (callAction, uploadFile) can send it back.
@@ -1068,31 +1120,41 @@ Allow: /
             return html[:index] + tag + html[index:]
         return html + tag
 
-        # Locate this block inside your nextpy/server/app.py file:
-    # HMR client script — injected into every dev-mode HTML page.
-    # Uses EventSource (SSE) so it auto-reconnects after server restarts.
+    # HMR client — wait until the server answers before reloading so a
+    # worker restart cannot leave the tab spinning on a dead connection.
     _HMR_SCRIPT: str = (
         "(function(){"
-        "  if(window.__nextpyHmr)return;"
-        "  window.__nextpyHmr=true;"
-        "  var _reconnectDelay=500;"
-        "  function connect(){"
-        #  🛠️ FIXED: Swapped hardcoded pathing string for window location context bindings
-        "    var es=new EventSource(window.location.origin + '/__nextpy/hmr');"
-        "    es.onmessage=function(e){"
-        "      if(e.data==='reload'){"
-        "        console.log('[NextPy HMR] Server changed — reloading...');"
-        "        window.location.reload();"
-        "      }"
-        "    };"
-        "    es.onerror=function(){"
-        "      es.close();"
-        "      setTimeout(connect,_reconnectDelay);"
-        "      _reconnectDelay=Math.min(_reconnectDelay*1.5,5000);"
-        "    };"
-        "    es.onopen=function(){_reconnectDelay=500;};"
-        "  }"
-        "  connect();"
+        "if(window.__nextpyHmr)return;"
+        "window.__nextpyHmr=true;"
+        "var delay=400,es=null,reloading=false;"
+        "function waitThenReload(){"
+        "  if(reloading)return;"
+        "  reloading=true;"
+        "  if(es){try{es.close();}catch(e){}}"
+        "  console.log('[NextPy HMR] Reloading…');"
+        "  (function ping(){"
+        "    fetch(window.location.href,{cache:'no-store',credentials:'same-origin'})"
+        "      .then(function(){window.location.reload();})"
+        "      .catch(function(){setTimeout(ping,250);});"
+        "  })();"
+        "}"
+        "function connect(){"
+        "  if(reloading)return;"
+        "  if(es){try{es.close();}catch(e){}}"
+        "  es=new EventSource(window.location.origin+'/__nextpy/hmr');"
+        "  es.onmessage=function(e){"
+        "    if(e.data==='reload')waitThenReload();"
+        "    else if(e.data==='reconnect'){es.close();setTimeout(connect,delay);}"
+        "  };"
+        "  es.onerror=function(){"
+        "    try{es.close();}catch(e){}"
+        "    if(reloading)return;"
+        "    setTimeout(connect,delay);"
+        "    delay=Math.min(delay*1.5,4000);"
+        "  };"
+        "  es.onopen=function(){delay=400;};"
+        "}"
+        "connect();"
         "})()"
     )
 
@@ -2367,17 +2429,27 @@ Allow: /
             return await self._render_error(request, e)
         
     def reload_routes(self) -> None:
-        """Reload all routes (for hot reload)"""
-        self._modules_cache.clear()
-        if hasattr(self.router, "invalidate_cache"):
-            self.router.invalidate_cache()
-        if demo_router.should_serve_demo():
-            self.router = Router(str(self.pages_dir), str(self.templates_dir))
-            self.router.enable_demo_mode()
-        else:
-            self.router = ComponentRouter(str(self.pages_dir), str(self.templates_dir))
-        
-        self.router.scan_pages()
+        """Reload all routes (for hot reload) without replacing the router."""
+        lock = getattr(self, "_reload_lock", None)
+        if lock is None:
+            self._reload_lock = threading.Lock()
+            lock = self._reload_lock
+        with lock:
+            self._modules_cache.clear()
+            if hasattr(self.router, "invalidate_cache"):
+                self.router.invalidate_cache()
+            renderer = getattr(self, "component_renderer", None) or getattr(
+                self.router, "renderer", None
+            )
+            if renderer is not None:
+                for attr in ("cache", "render_cache", "revalidate_cache", "_source_cache"):
+                    bucket = getattr(renderer, attr, None)
+                    if isinstance(bucket, dict):
+                        bucket.clear()
+            if demo_router.should_serve_demo():
+                self.router = Router(str(self.pages_dir), str(self.templates_dir))
+                self.router.enable_demo_mode()
+            self.router.scan_pages()
 
 
 def create_app(

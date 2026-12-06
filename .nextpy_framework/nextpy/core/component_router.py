@@ -243,8 +243,20 @@ class ComponentRouter:
         self._layout_sig_cache[cache_key] = (stamp, signature)
         return signature
         
+    def _reset_scanned_routes(self) -> None:
+        """Drop previously scanned routes so a rescan cannot duplicate them."""
+        self.routes = []
+        self.api_routes = []
+        self._route_cache = {}
+        self.not_found_route = None
+        self.error_route = None
+        self.loading_route = None
+        self.unauthorized_route = None
+        self.forbidden_route = None
+
     def scan_pages(self) -> None:
         """Scan pages directory and register all routes"""
+        self._reset_scanned_routes()
         if not self.pages_dir.exists():
             return
             

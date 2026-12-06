@@ -318,7 +318,7 @@
             indicator.style.cssText = 'position: fixed; top: 16px; right: 16px; z-index: 9999; display: none; align-items: center; gap: 8px; padding: 8px 12px; background: rgb(37, 99, 235); color: white; border-radius: 8px; font-size: 14px; font-family: system-ui; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); font-weight: 500;';
             document.body.appendChild(indicator);
 
-            const eventSource = new EventSource('/__nextpy__/reload');
+            const eventSource = new EventSource('/__nextpy/hmr');
             eventSource.onmessage = () => {
                 indicator.style.display = 'flex';
                 setTimeout(() => window.location.reload(), 500);
