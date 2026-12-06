@@ -15,13 +15,11 @@ def Page():
     ]
 
     groups = [
-        ("/animation-playground/components", "Components", "65 components"),
-        ("/animation-playground/ai", "AI elements", "22 elements"),
+        ("/animation-playground/components", "Components", "67 animated components"),
+        ("/animation-playground/ai", "AI elements", "23 animated elements"),
         ("/animation-playground/utilities", "Utilities", "scroll-fade, shimmer"),
-        ("/animation-playground/get-started", "Get started", "installation, theming, CLI"),
-        ("/animation-playground/integrations", "Integrations", "AI SDK, TanStack, forms"),
-        ("/animation-playground/registry", "Registry", "registries & schemas"),
-        ("/animation-playground/api", "API reference", "registry.json schemas"),
+        ("/animation-playground/get-started", "Get started", "install, syntax, state, structure"),
+        ("/animation-playground/api", "API reference", "Motion props, transitions, easings, gestures, FLIP, presence"),
     ]
 
     return (

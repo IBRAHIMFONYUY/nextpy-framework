@@ -1,8 +1,7 @@
 """Animation playground registry — catalog, variants, page factory.
 
 Routes: /animation-playground/<group>/<slug>
-Groups are subfolders: components, ai, utilities, get-started,
-integrations, registry, api.
+Groups are subfolders: components, ai, utilities, get-started, api.
 """
 
 from nextpy.psx import component, Link
@@ -15,10 +14,10 @@ GROUPS = [
     ("ai", "AI Elements"),
     ("utilities", "Utilities"),
     ("get-started", "Get Started"),
-    ("integrations", "Integrations"),
-    ("registry", "Registry"),
     ("api", "API Reference"),
 ]
+
+GROUP_LABELS = dict(GROUPS)
 
 # slug -> (name, group, one-line description)
 ITEMS = {
@@ -119,46 +118,21 @@ ITEMS = {
     "shimmer": ("shimmer", "utilities", "Shimmer loading sweeps for any surface."),
 
     # ---------------- Get Started ----------------
-    "installation": ("Installation", "get-started", "Setup steps animated as a guided tour."),
-    "components-json": ("components.json", "get-started", "Config file tour with field highlights."),
-    "package-imports": ("Package Imports", "get-started", "Import paths revealed with typing."),
-    "theming": ("Theming", "get-started", "Theme tokens transitioning live."),
-    "typeset": ("Typeset", "get-started", "Prose styling with staggered reveals."),
-    "dark-mode": ("Dark Mode", "get-started", "Theme toggle with crossfade."),
-    "cli": ("CLI", "get-started", "Command animations and spinner states."),
-    "monorepo": ("Monorepo", "get-started", "Workspace graph with animated edges."),
-    "skills": ("Skills", "get-started", "Skill cards that deal in on hover."),
-    "javascript": ("JavaScript", "get-started", "JS interop snippets with highlight sweep."),
-    "figma": ("Figma", "get-started", "Design-to-code flow animations."),
-    "llms-txt": ("llms.txt", "get-started", "Doc indexing visualization."),
-    "legacy-docs": ("Legacy Docs", "get-started", "Migration path animations."),
-
-    # ---------------- Integrations ----------------
-    "shadcn-react": ("@shadcn/react", "integrations", "React interop layer notes."),
-    "shadcn-helpers": ("@shadcn/helpers", "integrations", "Helper utilities overview."),
-    "ai-sdk": ("AI SDK", "integrations", "Model streaming into chat elements."),
-    "tanstack-ai": ("TanStack AI", "integrations", "TanStack adapter overview."),
-    "react-hook-form": ("React Hook Form", "integrations", "Form state with animated validation."),
-    "tanstack-form": ("TanStack Form", "integrations", "Schema-driven form animations."),
-    "formisch": ("Formisch", "integrations", "Lightweight form validation motion."),
-
-    # ---------------- Registry ----------------
-    "registry-introduction": ("Introduction", "registry", "How the component registry works."),
-    "registry-getting-started": ("Getting Started", "registry", "Registry setup walkthrough."),
-    "github-registries": ("GitHub Registries", "registry", "Registry hosting on GitHub."),
-    "registry-directory": ("Registry Directory", "registry", "Browsing the component index."),
-    "registry-health": ("Registry Health", "registry", "Registry status indicators."),
-    "registry-examples": ("Examples", "registry", "Registry usage patterns."),
-    "namespaces": ("Namespaces", "registry", "Namespaced registry items."),
-    "registry-authentication": ("Authentication", "registry", "Private registry auth flows."),
-    "dynamic-search": ("Dynamic Search", "registry", "Live-filtered registry search."),
-    "mcp-server": ("MCP Server", "registry", "Registry MCP endpoint."),
-    "open-in-v0": ("Open in v0", "registry", "One-click v0 handoff."),
-    "registry-faq": ("FAQ", "registry", "Registry questions answered."),
+    "installation": ("Installation", "get-started", "Install NextPy and scaffold your first app."),
+    "first-animation": ("Your First Animation", "get-started", "A complete Motion component, end to end."),
+    "psx-syntax": ("PSX Syntax", "get-started", "JSX-style markup, expressions and Python logic in PSX."),
+    "state-and-events": ("State & Events", "get-started", "useState, event handlers and re-rendering."),
+    "project-structure": ("Project Structure", "get-started", "Where pages, components and actions live."),
+    "next-steps": ("Next Steps", "get-started", "From playground demos to production patterns."),
 
     # ---------------- API Reference ----------------
-    "registry-json": ("registry.json", "api", "The registry index schema."),
-    "registry-item-json": ("registry-item.json", "api", "The item schema reference."),
+    "motion-props": ("Motion Props", "api", "initial, animate, exit, whileHover, whileTap and layout."),
+    "transition": ("Transition", "api", "duration, easing, delay, repeat and spring curves."),
+    "easings": ("Easings", "api", "Named curves and cubic-bezier presets."),
+    "gestures": ("Gestures", "api", "Pointer-driven whileHover and whileTap animations."),
+    "layout-flip": ("Layout (FLIP)", "api", "layout={True} animates elements to new positions."),
+    "animate-presence": ("AnimatePresence", "api", "Exit animations before elements leave the DOM."),
+    "dynamic-values": ("Dynamic Values", "api", "Animate targets driven by component state."),
 }
 
 
