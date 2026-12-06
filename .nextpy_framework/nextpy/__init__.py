@@ -3,7 +3,7 @@ NextPy - The Python Web Framework
 Full-stack framework with file-based routing, SSR, SSG, and enhanced client-server sync
 """
 
-__version__ = "5.3.5"
+__version__ = "5.3.6"
 
 from nextpy.core.router import Router, Route, DynamicRoute
 from nextpy.core.renderer import Renderer
