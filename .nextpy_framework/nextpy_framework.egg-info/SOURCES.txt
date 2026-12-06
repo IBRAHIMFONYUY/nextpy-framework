@@ -104,6 +104,7 @@ pyproject.toml
 .nextpy_framework/nextpy/server/__init__.py
 .nextpy_framework/nextpy/server/app.py
 .nextpy_framework/nextpy/server/debug.py
+.nextpy_framework/nextpy/server/dev.py
 .nextpy_framework/nextpy/server/middleware.py
 .nextpy_framework/nextpy/source/conf.py
 .nextpy_framework/nextpy/styles/styles.css
@@ -120,6 +121,7 @@ pyproject.toml
 .nextpy_framework/nextpy/tests/test_critical_fixes.py
 .nextpy_framework/nextpy/tests/test_demo_mode.py
 .nextpy_framework/nextpy/tests/test_demo_server.py
+.nextpy_framework/nextpy/tests/test_dev_hmr.py
 .nextpy_framework/nextpy/tests/test_enhanced_handlers.py
 .nextpy_framework/nextpy/tests/test_extraction.py
 .nextpy_framework/nextpy/tests/test_final.py
@@ -134,6 +136,7 @@ pyproject.toml
 .nextpy_framework/nextpy/tests/test_migration.py
 .nextpy_framework/nextpy/tests/test_modular_debug.py
 .nextpy_framework/nextpy/tests/test_performance_cache.py
+.nextpy_framework/nextpy/tests/test_psx_for_loop_reactivity.py
 .nextpy_framework/nextpy/tests/test_psx_reactivity.py
 .nextpy_framework/nextpy/tests/test_routing.py
 .nextpy_framework/nextpy/tests/test_security_hardening.py

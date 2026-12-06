@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nextpy-framework
-Version: 5.3.4
+Version: 5.3.5
 Summary: The Python Web Framework introducing file-based routing, SSR, and SSG and more
 Author: RahimStudios
 License: MIT
@@ -30,6 +30,7 @@ Requires-Dist: pydantic>=2.12.5
 Requires-Dist: python-multipart>=0.0.20
 Requires-Dist: uvicorn>=0.38.0
 Requires-Dist: watchdog>=6.0.0
+Requires-Dist: watchfiles>=1.0.0
 Requires-Dist: python-dotenv>=1.2.1
 Requires-Dist: sqlalchemy>=2.0.44
 Requires-Dist: pyjwt>=2.8.0

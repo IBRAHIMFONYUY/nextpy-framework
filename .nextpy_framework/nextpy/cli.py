@@ -333,37 +333,13 @@ def _format_size(size_bytes: int) -> str:
     return f"{size:.1f} {size_names[i]}"
 
 
-_PROCESS_RELOAD_INCLUDES = (
-    "main.py",
-    "app.py",
-    "config.py",
-    "settings.py",
-    ".env",
-    ".env.local",
-)
-
-_PROCESS_RELOAD_EXCLUDES = (
-    "*/pages/*",
-    "pages/*",
-    "*/components/*",
-    "components/*",
-    "*/templates/*",
-    "templates/*",
-    "*/public/*",
-    "public/*",
-    "*/styles/*",
-    "styles/*",
-    "*/scripts/*",
-    "scripts/*",
-    "*/static/*",
-    "static/*",
-    "*/__pycache__/*",
-    "*/node_modules/*",
-    "*/out/*",
-    "*/.nextpy/*",
-    "*.pyc",
-    "*.db",
-    "*.sqlite*",
+# Dev-server reload settings live in nextpy.server.dev so scaffolded
+# projects (which run uvicorn directly from main.py) share the exact same
+# configuration as `nextpy dev`.
+from nextpy.server.dev import (  # noqa: E402
+    PROCESS_RELOAD_EXCLUDES as _PROCESS_RELOAD_EXCLUDES,
+    PROCESS_RELOAD_INCLUDES as _PROCESS_RELOAD_INCLUDES,
+    dev_uvicorn_kwargs,
 )
 
 
@@ -375,46 +351,10 @@ def _dev_uvicorn_kwargs(
     reload: bool,
     app_dir: str,
 ) -> dict:
-    """Uvicorn settings that do not deadlock on live SSE/WebSocket clients.
-
-    Page, component, template, and CSS edits are applied in-process via the
-    HMR watcher. Only entry/config/framework Python files restart the worker,
-    and that restart is immediate (`timeout_graceful_shutdown=0`).
-    """
-    kwargs: dict = {
-        "host": host,
-        "port": port,
-        "app_dir": app_dir,
-        "log_level": "info",
-        "timeout_keep_alive": 5,
-    }
-    try:
-        import inspect
-        from uvicorn.config import Config
-
-        if "timeout_graceful_shutdown" in inspect.signature(Config.__init__).parameters:
-            kwargs["timeout_graceful_shutdown"] = 0
-    except Exception:
-        pass
-
-    if not reload:
-        return kwargs
-
-    reload_dirs = ["."]
-    for name in (".nextpy_framework", "middleware", "models"):
-        if (project_dir / name).exists() and name not in reload_dirs:
-            reload_dirs.append(name)
-
-    kwargs.update(
-        {
-            "reload": True,
-            "reload_dirs": reload_dirs,
-            "reload_includes": list(_PROCESS_RELOAD_INCLUDES)
-            + (["*.py"] if any(d != "." for d in reload_dirs) else []),
-            "reload_excludes": list(_PROCESS_RELOAD_EXCLUDES),
-        }
+    """Uvicorn settings that do not deadlock on live SSE/WebSocket clients."""
+    return dev_uvicorn_kwargs(
+        project_dir, host=host, port=port, reload=reload, app_dir=app_dir
     )
-    return kwargs
 
 
 @click.group()
@@ -429,7 +369,8 @@ def cli():
 @click.option("--host", "-h", default=None, help="Host to bind to")
 @click.option("--reload/--no-reload", default=True, help="Enable hot reload")
 @click.option("--debug/--no-debug", default=True, help="Enable debug mode")
-def dev(port: int, host: str, reload: bool, debug: bool):
+@click.option("--browser/--no-browser", default=True, help="Open the browser automatically")
+def dev(port: int, host: str, reload: bool, debug: bool, browser: bool):
     """Start the development server with enhanced hot reload"""
     _prepare_project()
     _ensure_project_structure()
@@ -488,6 +429,17 @@ def dev(port: int, host: str, reload: bool, debug: bool):
             "main.py and framework code restart the server.",
             fg="bright_black",
         ))
+
+    if browser:
+        import threading
+        import webbrowser
+
+        def _open_browser():
+            import time
+            time.sleep(1.5)
+            webbrowser.open(f"http://localhost:{port}")
+
+        threading.Thread(target=_open_browser, daemon=True).start()
 
     uvicorn.run(
         main_module,
@@ -1242,8 +1194,8 @@ def plugin():
     pass
 
 
-@plugin.command()
-def list():
+@plugin.command(name="list")
+def list_plugins():
     """List all available plugins"""
     click.echo(click.style("\n  🔌 NextPy Plugins", fg="cyan", bold=True))
     click.echo(click.style("  ================\n", fg="cyan"))
@@ -2110,18 +2062,30 @@ app = nx.create_app(
 init_db(settings["database_url"])
 
 if __name__ == "__main__":
+    import threading
+    import webbrowser
+
     import uvicorn
+    from nextpy.server.dev import dev_uvicorn_kwargs
+
+    # Open the browser once the server is (re)starting in development.
+    if settings["development"]:
+        def _open_browser():
+            import time
+            time.sleep(1.5)
+            webbrowser.open(f"http://localhost:{settings['port']}")
+
+        threading.Thread(target=_open_browser, daemon=True).start()
 
     uvicorn.run(
         "main:app",
-        host=settings["host"],
-        port=settings["port"],
-        reload=settings["development"],
-        timeout_graceful_shutdown=0,
-        reload_excludes=[
-            "pages/*", "components/*", "templates/*", "public/*",
-            "styles/*", "*/__pycache__/*",
-        ],
+        **dev_uvicorn_kwargs(
+            _PROJECT_ROOT,
+            host=settings["host"],
+            port=settings["port"],
+            reload=settings["development"],
+            app_dir=str(_PROJECT_ROOT),
+        ),
     )
 
 ''')
