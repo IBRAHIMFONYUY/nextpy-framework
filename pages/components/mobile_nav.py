@@ -52,20 +52,35 @@ def MobileNav(props=None):
 
     useEffect(setup, [])
 
+    def lock_scroll():
+        if open_:
+            document.body.style.overflow = "hidden"
+        else:
+            document.body.style.overflow = ""
+
+        def cleanup():
+            document.body.style.overflow = ""
+
+        return cleanup
+
+    useEffect(lock_scroll, [open_])
+
     def toggle(e):
         set_open(not open_)
 
     def close(e):
         set_open(False)
 
+    def is_active(href):
+        if href == "/":
+            return path == "/"
+        return path == href or path.startswith(href + "/")
+
     def link_class(href):
         base = "flex items-center justify-between rounded-xl px-4 py-3.5 text-[15px] font-medium transition-colors"
-        if path == href or path.startswith(href + "/"):
-            return base + " bg-white/10 text-white"
-        return base + " text-gray-300 hover:bg-white/5 hover:text-white"
-
-    def is_active(href):
-        return path == href or path.startswith(href + "/")
+        if is_active(href):
+            return base + " bg-gray-100 text-black font-semibold"
+        return base + " text-gray-600 hover:bg-gray-50 hover:text-black"
 
     return (
         <div className="md:hidden">
@@ -95,7 +110,7 @@ def MobileNav(props=None):
                         animate={{"opacity": 1}}
                         exit={{"opacity": 0}}
                         transition={{"duration": 0.2}}
-                        className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
+                        className="fixed inset-0 z-40 bg-[rgba(0,0,0,0.4)] backdrop-blur-sm"
                         onclick={close}
                     />
                 }
@@ -153,3 +168,4 @@ def MobileNav(props=None):
             </AnimatePresence>
         </div>
     )
+ 
