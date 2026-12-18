@@ -46,14 +46,6 @@ def MobileNav(props=None):
 
     useEffect(setup, [])
 
-    def lock_scroll():
-        if open_:
-            document.body.classList.add("overflow-hidden")
-        else:
-            document.body.classList.remove("overflow-hidden")
-
-    useEffect(lock_scroll, [open_])
-
     def toggle(e):
         set_open(not open_)
 
