@@ -12,6 +12,7 @@ def Layout(children, **props):
     return (
         <html>
             <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <title>{props.get('title', 'NextPy Docs- The Python Web Framework')}</title>
                 <link rel="shortcut icon" href="/static/images/icon.png" type="image/x-icon" />
                 <link href="/static/styles.css" rel="stylesheet" />

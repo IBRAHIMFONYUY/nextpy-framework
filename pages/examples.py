@@ -276,7 +276,7 @@ def Home(props=None):
                     </span>
                     <h2 class="text-3xl font-extrabold tracking-tight md:text-4xl text-slate-900">Instant Sliding Tabs</h2>
 
-                    <div class="relative grid grid-cols-3 gap-1 p-1.5 mt-8 bg-slate-100 rounded-2xl">
+                    <div class="relative grid grid-cols-3 gap-1 p-1.5 mt-8 bg-slate-100 rounded-2xl overflow-x-auto min-w-[420px]">
                         <div class={tab_pill_class}></div>
 
                         <button onclick={SelectTab0}

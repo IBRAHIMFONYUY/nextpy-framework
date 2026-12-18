@@ -320,8 +320,8 @@ def CustomApp(props=None):
                 <p class="mb-5 text-center text-sm text-gray-500">Try a live app. Read the Python.</p>
                 <div class="relative flex w-full min-w-0 flex-col">
                     <div class="relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white lg:h-[36rem]">
-                        <div class="flex w-full justify-center border-b border-gray-200 bg-white px-3 py-3 sm:px-5">
-                            <div aria-label="Choose a Python application example" class="relative grid w-full max-w-full grid-cols-5 gap-1 rounded-lg bg-gray-100 p-1" role="group">
+                        <div class="flex w-full justify-center border-b border-gray-200 bg-white px-3 py-3 sm:px-5 overflow-x-auto">
+                            <div aria-label="Choose a Python application example" class="relative grid w-full max-w-full min-w-[340px] grid-cols-5 gap-1 rounded-lg bg-gray-100 p-1" role="group">
                                 <div class={{tab_pill_class}}></div>
                                 <button type="button" aria-pressed="{str(forms_active).lower()}" onclick="handle_select_forms" class={{forms_tab_class}}>Forms</button>
                                 <button type="button" aria-pressed="{str(chatbot_active).lower()}" onclick="handle_select_chatbot_tab" class={{chatbot_tab_class}}>Chatbot</button>

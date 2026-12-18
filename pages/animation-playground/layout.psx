@@ -11,6 +11,7 @@ def Layout(children, **props):
     return (
         <html>
             <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <title>{title}</title>
                 <link rel="shortcut icon" href="/static/images/icon.png" type="image/x-icon" />
                 <link href="/tailwind.css" rel="stylesheet" />
